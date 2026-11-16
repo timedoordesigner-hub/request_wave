@@ -4,11 +4,56 @@ import type { Team } from "@/types/team";
 
 export const maxMarkdownRows = 200;
 
+// Work Area spellings in Notion exports -> actual DB names (compared via compact()).
 const categoryAliases = new Map([
-  ["campaign/event", "campaign / event"],
-  ["property event / merchandise", "merchandise / property event"],
-  ["admin / teacher support", "teacher support"],
-]);
+  ["campaign", ["campaign / event"]],
+  ["event", ["campaign / event"]],
+  ["property event", ["merchandise / property event"]],
+  ["merchandise", ["merchandise / property event"]],
+  ["marketing things", ["marketing things / ads"]],
+  ["ads", ["marketing things / ads", "meta ads / custom ads"]],
+  ["meta ads", ["meta ads / custom ads"]],
+  ["custom ads", ["meta ads / custom ads"]],
+  ["lms", ["lms / system"]],
+  ["system", ["lms / system"]],
+  ["offline ads", ["offline marketing"]],
+  ["teacher support", ["admin/teacher support"]],
+  ["training", ["training / team develop / bonding"]],
+  ["training / team development", ["training / team develop / bonding"]],
+  ["content media", ["content media social"]],
+  ["content social media", ["content media social"]],
+  ["curriculum", ["curriculum materials"]],
+  ["branch interior", ["branch interior & exterior"]],
+  ["branch", ["branch interior & exterior"]],
+].map(([key, names]) => [compact(key as string), (names as string[]).map(compact)] as const));
+
+// Lowercase letters/digits only: "Marketing Team (Online)" == "marketing team online".
+function compact(value: string): string {
+  return value.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "");
+}
+
+// Word order and "and" ignored: "Property Event / Merchandise" == "Merchandise / Property Event".
+function tokenKey(value: string): string {
+  return value.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && w !== "and").sort().join(" ");
+}
+
+function distance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = row;
+  }
+  return prev[b.length];
+}
+
+// Typos like "Curricullum": allow 1-2 edits, only on names long enough to be unambiguous.
+function closest<T>(key: string, items: T[], nameOf: (item: T) => string): T | null {
+  if (key.length < 6) return null;
+  const limit = key.length >= 10 ? 2 : 1;
+  const hits = items.filter((item) => distance(key, compact(nameOf(item))) <= limit);
+  return hits.length === 1 ? hits[0] : null;
+}
 
 export type MarkdownSourceRow = {
   notionId: string;
@@ -49,39 +94,105 @@ export type MarkdownClassifyOptions = {
 export const existingKey = (teamId: string, notionId: string) => `${teamId}:${notionId}`;
 
 export function normalizeMarkdownValue(value: string): string {
-  return value.trim().toLowerCase().replace(/[()]/g, "").replace(/\s+/g, " ");
+  return tokenKey(value);
 }
 
-// Expected row order: ID | Task | Location | Work Area | Output. A trailing deadline cell is ignored.
+const columnPatterns: [keyof MarkdownSourceRow, RegExp][] = [
+  ["notionId", /^(notion )?id$/],
+  ["usage", /location|team/],
+  ["workArea", /work ?area|project|category|area/],
+  ["outputCount", /output/],
+  ["title", /task|title|judul|name/],
+];
+
+// Cells may hold links "[DESIGN-1](url)" or markdown noise; keep the readable text.
+const cleanCell = (cell: string) => cell.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").trim();
+const splitRow = (line: string) => line.trim().replace(/^\||\|$/g, "").split("|").map(cleanCell);
+
+// Default column order: ID | Task | Location | Work Area | Output. A header row (any order,
+// e.g. "Usage Location | ID | Output Task | Project / Work Area | Task Title") overrides it.
+// A trailing deadline cell is ignored.
 export function parseTaskMarkdown(text: string): MarkdownSourceRow[] {
-  return text.split(/\r?\n/)
-    .filter((line) => line.trim().startsWith("| DESIGN-"))
-    .map((line) => line.trim().replace(/^\||\|$/g, "").split("|").map((cell) => cell.trim()))
-    .map(([notionId = "", title = "", usage = "", workArea = "", output]) => ({
-      notionId,
-      title,
-      usage,
-      workArea,
-      outputCount: output?.trim() ? Number(output.trim()) : null,
-    }));
+  const order: (keyof MarkdownSourceRow)[] = ["notionId", "title", "usage", "workArea", "outputCount"];
+  let columns = order;
+  const rows: MarkdownSourceRow[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim().startsWith("|")) continue;
+    const cells = splitRow(line);
+    if (/^-*:?-+:?$/.test(cells[0]?.replace(/\s/g, "") ?? "")) continue; // |---|---|
+    if (!cells.some((c) => /^DESIGN-/i.test(c))) {
+      const mapped = cells.map((c) => columnPatterns.find(([, re]) => re.test(c.toLowerCase()))?.[0]);
+      if (mapped.includes("notionId") && mapped.includes("title")) columns = mapped as (keyof MarkdownSourceRow)[];
+      continue;
+    }
+    const row = { notionId: "", title: "", usage: "", workArea: "", output: "" } as Record<string, string>;
+    cells.forEach((cell, i) => {
+      const key = columns[i];
+      if (!key) return;
+      const field = key === "outputCount" ? "output" : key;
+      if (!row[field]) row[field] = cell;
+    });
+    rows.push({
+      notionId: row.notionId.toUpperCase().replace(/^DESIGN_/, "DESIGN-"),
+      title: row.title,
+      usage: row.usage,
+      workArea: row.workArea,
+      outputCount: row.output.trim() ? Number(row.output.trim()) : null,
+    });
+  }
+  return rows;
 }
 
+const tidy = (value: string) => value.replace(/\s+/g, " ").trim();
+
+// Work Area -> existing category (alias, word order, typo tolerant), else null.
+// "A + B" / "A, B" is one task: the first part that resolves decides.
 function categoryFor(workArea: string, categories: Category[]): Category | null {
-  const normalized = normalizeMarkdownValue(workArea.split(",")[0] ?? "");
-  const name = categoryAliases.get(normalized) ?? normalized;
-  return categories.find((category) => normalizeMarkdownValue(category.name) === name) ?? null;
+  const parts = workArea.split(/\s*(?:,|\+)\s*/).map(tidy).filter(Boolean);
+  for (const part of parts) {
+    const key = compact(part);
+    const aliases = categoryAliases.get(key);
+    const hits = categories.filter((c) => {
+      const ck = compact(c.name);
+      return ck === key || tokenKey(c.name) === tokenKey(part) || aliases?.includes(ck);
+    });
+    const found = hits[0] ?? closest(key, categories, (c) => c.name);
+    if (found) return found;
+  }
+  return null;
+}
+
+// "[Team] - Regional Manager" and "Regional Manager" are the same team.
+const teamKey = (name: string) => compact(name.replace(/^\s*\[team\]\s*-?\s*/i, ""));
+
+function matchTeam(key: string, teams: Team[], marked: boolean): Team | null {
+  const exact = teams.find((t) => teamKey(t.name) === key || compact(t.name) === key || (t.shortName && compact(t.shortName) === key && teams.filter((o) => o.shortName === t.shortName).length === 1));
+  if (exact || !marked) return exact ?? null;
+  // "Expansion" vs "Expansion Team": a single containment hit is safe enough.
+  const inside = teams.filter((t) => {
+    const tk = teamKey(t.name);
+    return Math.min(tk.length, key.length) >= 4 && (tk.includes(key) || key.includes(tk));
+  });
+  return inside.length === 1 ? inside[0] : closest(key, teams, (t) => t.name.replace(/^\s*\[team\]\s*-?\s*/i, ""));
 }
 
 // "[Team] X" markers, plus bare parts that are exactly a team name (e.g. "Timedoor Academy").
+// Marked names missing from the DB are returned in `unknown`.
 function teamsFor(usage: string, teams: Team[]) {
   const found = new Map<string, Team>();
   const unknown: string[] = [];
-  for (const part of usage.split(",").map((p) => p.trim())) {
-    const marked = part.match(/^\[Team\]\s*(.+)$/i)?.[1];
-    const key = normalizeMarkdownValue(marked ?? part);
-    const team = teams.find((t) => normalizeMarkdownValue(t.name) === key || normalizeMarkdownValue(t.shortName ?? "") === key);
+  for (const raw of usage.split(/\s*,\s*/).filter(Boolean)) {
+    // Location labels like "[Bali] Jimbaran" are ignored.
+    const whole = teams.find((t) => compact(t.name) === compact(raw));
+    if (whole) { found.set(whole.id, whole); continue; }
+    const marked = raw.match(/\[Team\]\s*([^,\]]+)/i)?.[1];
+    const bare = /\[[^\]]+\]/.test(raw) ? "" : raw;
+    const label = tidy(marked ?? bare);
+    const key = compact(label);
+    if (!key) continue;
+    const team = matchTeam(key, teams, !!marked);
     if (team) found.set(team.id, team);
-    else if (marked) unknown.push(marked);
+    else if (marked) unknown.push(label);
   }
   return { found: [...found.values()], unknown };
 }
@@ -107,10 +218,10 @@ export function classifyMarkdownRows(sourceRows: MarkdownSourceRow[], options: M
     if (!/^DESIGN-[A-Za-z0-9_-]+$/.test(source.notionId)) return invalid("Notion ID is missing or invalid");
     if (!source.title) return invalid("Title is missing");
     if (source.outputCount === null || !Number.isInteger(source.outputCount) || source.outputCount < 1) return invalid("Output Task must be a positive whole number");
-    if (!category) return invalid(`Unknown Work Area: ${source.workArea || "(blank)"}`);
-    if (!found.length && !unknown.length) return invalid("No team found in Usage Location");
+    if (!category) return invalid(source.workArea ? `Work Area "${source.workArea}" not in Manage > Work Areas` : "Work Area is blank");
+    if (!found.length && !unknown.length) return invalid("No [Team] found in Usage Location");
 
-    const entries: MarkdownImportRow[] = unknown.map((name) => ({ ...base, status: "invalid", reason: `Unknown team: ${name}` }));
+    const entries: MarkdownImportRow[] = unknown.map((name) => ({ ...base, status: "invalid", reason: `Team "${name}" not in Manage > Teams` }));
     for (const team of found) {
       const entry = { ...base, teamId: team.id, teamName: team.name };
       const key = existingKey(team.id, source.notionId);
