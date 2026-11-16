@@ -3,6 +3,7 @@ import "server-only";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { compareNotionId } from "@/lib/notion-id";
+import { displayTeamName } from "@/lib/team-name";
 import type { Category } from "@/types/category";
 import type { Request } from "@/types/request";
 import type { Team } from "@/types/team";
@@ -42,7 +43,7 @@ export async function getTeams(): Promise<Team[]> {
   if (error) throw new Error(error.message);
   return (data ?? []).map((row) => ({
     id: row.id,
-    name: row.name,
+    name: displayTeamName(row.name),
     shortName: row.short_name,
   }));
 }

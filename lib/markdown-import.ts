@@ -1,5 +1,6 @@
 import { dateForMonth } from "@/lib/bulk-requests";
 import type { Category } from "@/types/category";
+import { displayTeamName } from "@/lib/team-name";
 import type { Team } from "@/types/team";
 
 export const maxMarkdownRows = 200;
@@ -213,7 +214,7 @@ export function classifyMarkdownRows(sourceRows: MarkdownSourceRow[], options: M
       ...source,
       date,
       teamId: null,
-      teamName: found.map((t) => t.name).join(", ") || null,
+      teamName: found.map((t) => displayTeamName(t.name)).join(", ") || null,
       categoryId: category?.id ?? null,
       categoryName: category?.name ?? null,
     };
@@ -227,7 +228,7 @@ export function classifyMarkdownRows(sourceRows: MarkdownSourceRow[], options: M
 
     const entries: MarkdownImportRow[] = unknown.map((name) => ({ ...base, status: "invalid", reason: `Team "${name}" not in Manage > Teams` }));
     for (const team of found) {
-      const entry = { ...base, teamId: team.id, teamName: team.name };
+      const entry = { ...base, teamId: team.id, teamName: displayTeamName(team.name) };
       const key = existingKey(team.id, source.notionId);
       if (onlyTeamId && team.id !== onlyTeamId) entries.push({ ...entry, status: "invalid", reason: "Belongs to another team" });
       else if (seen.has(key)) entries.push({ ...entry, status: "invalid", reason: "Duplicate Notion ID in this file" });

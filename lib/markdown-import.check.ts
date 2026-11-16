@@ -75,7 +75,7 @@ const summary = summarizeMarkdownRows(rows);
 assert.equal(summary.newRows, 6, "new rows");
 assert.equal(summary.newOutputs, 9, "new outputs");
 assert.equal(summary.duplicateRows, 1);
-assert.deepEqual(summary.byTeam["[Team] Overseas"], { rows: 4, outputs: 6 });
+assert.deepEqual(summary.byTeam["Overseas"], { rows: 4, outputs: 6 });
 
 const locked = classifyMarkdownRows(source.slice(0, 2), { month: "2025-08", teams, categories, existing, onlyTeamId: "overseas" });
 assert.deepEqual(locked.map((r) => r.status), ["invalid", "new", "invalid"], "team page keeps only its own team");
