@@ -98,11 +98,11 @@ export function normalizeMarkdownValue(value: string): string {
 }
 
 const columnPatterns: [keyof MarkdownSourceRow, RegExp][] = [
-  ["notionId", /^(notion )?id$/],
-  ["usage", /location|team/],
-  ["workArea", /work ?area|project|category|area/],
-  ["outputCount", /output/],
-  ["title", /task|title|judul|name/],
+  ["notionId", /^(notion )?id$|^no.?$/],
+  ["usage", /location|lokasi|team|tim|penggunaan/],
+  ["workArea", /work ?area|project|category|kategori|area/],
+  ["outputCount", /output|jumlah/],
+  ["title", /task|title|judul|name|nama/],
 ];
 
 // Cells may hold links "[DESIGN-1](url)" or markdown noise; keep the readable text.
@@ -122,7 +122,11 @@ export function parseTaskMarkdown(text: string): MarkdownSourceRow[] {
     if (/^-*:?-+:?$/.test(cells[0]?.replace(/\s/g, "") ?? "")) continue; // |---|---|
     if (!cells.some((c) => /^DESIGN-/i.test(c))) {
       const mapped = cells.map((c) => columnPatterns.find(([, re]) => re.test(c.toLowerCase()))?.[0]);
-      if (mapped.includes("notionId") && mapped.includes("title")) columns = mapped as (keyof MarkdownSourceRow)[];
+      if (mapped.includes("notionId") && mapped.includes("title")) {
+        // Unrecognised header cells fall back to the default column at that position,
+        // unless that field is already claimed by another header.
+        columns = mapped.map((m, i) => m ?? (order[i] && !mapped.includes(order[i]) ? order[i] : undefined)) as (keyof MarkdownSourceRow)[];
+      }
       continue;
     }
     const row = { notionId: "", title: "", usage: "", workArea: "", output: "" } as Record<string, string>;

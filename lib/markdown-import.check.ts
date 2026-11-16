@@ -112,4 +112,18 @@ const more = classifyMarkdownRows(parseTaskMarkdown([
 ].join("\n")), { month: "2025-08", teams, categories, existing: new Set() });
 assert.deepEqual(more.map((r) => [r.status, r.teamId, r.categoryId]), [["new", "regional", "lms"], ["new", "regional", "teacher-support"]]);
 
+// Indonesian headers (Lokasi / Area) must still map to Usage Location / Work Area.
+const id = parseTaskMarkdown([
+  "| ID | Task | Lokasi | Area | Output |",
+  "|---|---|---|---|---|",
+  "| DESIGN-50 | Edit - Ads Timedoor Academy | [Team] Overseas | Marketing Things / ADS | 2 |",
+].join("\n"));
+assert.deepEqual(id[0], { notionId: "DESIGN-50", title: "Edit - Ads Timedoor Academy", usage: "[Team] Overseas", workArea: "Marketing Things / ADS", outputCount: 2 });
+// Unknown header word still keeps its default position.
+const odd = parseTaskMarkdown([
+  "| ID | Task | Tempat | Area | Output |",
+  "| DESIGN-51 | T | [Team] Overseas | Campaign | 1 |",
+].join("\n"));
+assert.equal(odd[0].usage, "[Team] Overseas");
+
 console.log("markdown-import: OK");
