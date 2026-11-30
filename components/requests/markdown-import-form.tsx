@@ -66,7 +66,7 @@ export default function MarkdownImportForm({
   const selectedMonthLabel = `${monthNames[Number(month) - 1]} ${year}`;
 
   function confirmReplace(event: React.FormEvent<HTMLFormElement>) {
-    if (!replaceConfirmed || !window.confirm(`Replace all requests in ${selectedMonthLabel}? This deletes manually entered requests in that month before importing ${summary?.newRows ?? 0} Markdown requests.`)) event.preventDefault();
+    if (!replaceConfirmed || !window.confirm(`Replace all requests in ${selectedMonthLabel}? This deletes manually entered requests in that month before importing ${(summary?.newRows ?? 0) + (summary?.updateRows ?? 0)} Markdown requests.`)) event.preventDefault();
   }
 
   return (
@@ -127,7 +127,7 @@ export default function MarkdownImportForm({
         <div className="space-y-3">
           <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
             <span><b>{summary.newRows}</b> new ({summary.newOutputs} outputs)</span>
-            <span className="text-muted-foreground"><b>{summary.duplicateRows}</b> duplicate (skipped)</span>
+            <span className="text-muted-foreground"><b>{summary.updateRows}</b> update ({summary.updateOutputs} outputs)</span>
             <span className={summary.invalidRows ? "text-destructive" : "text-muted-foreground"}><b>{summary.invalidRows}</b> invalid (skipped)</span>
             {teams.map(([name, value]) => (
               <span key={name} className="text-muted-foreground">{name}: {value.rows} rows / {value.outputs} outputs</span>
@@ -153,8 +153,9 @@ export default function MarkdownImportForm({
                     <td className="px-3 py-2 text-muted-foreground">{row.teamName ?? "—"}</td>
                     <td className="px-3 py-2 text-muted-foreground">{row.categoryName ?? row.workArea}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{row.outputCount ?? "—"}</td>
-                    <td className={`px-3 py-2 ${row.status === "invalid" ? "text-destructive" : row.status === "duplicate" ? "text-muted-foreground" : ""}`}>
-                      {row.status === "new" ? "New" : `${row.status === "duplicate" ? "Duplicate" : "Invalid"}: ${row.reason}`}
+                    <td className={`px-3 py-2 ${row.status === "invalid" ? "text-destructive" : row.status === "update" ? "text-muted-foreground" : ""}`}>
+                      {row.status === "invalid" ? `Invalid: ${row.reason}` : row.status === "update" ? "Update" : "New"}
+                      {row.note && row.status !== "invalid" && <span className="block text-xs text-muted-foreground">{row.note}</span>}
                     </td>
                   </tr>
                 ))}
@@ -185,10 +186,10 @@ export default function MarkdownImportForm({
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="submit"
-            disabled={pending || replacing || checking || !summary || summary.newRows === 0 || (replaceMonth && !replaceConfirmed)}
+            disabled={pending || replacing || checking || !summary || summary.newRows + summary.updateRows === 0 || (replaceMonth && !replaceConfirmed)}
             className="h-10 cursor-pointer rounded-full bg-primary px-5 text-[15px] font-medium text-primary-foreground transition-colors hover:bg-[#108513] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {replacing ? "Replacing…" : pending ? "Importing…" : replaceMonth ? `Replace ${summary?.newRows ?? 0} requests` : `Import ${summary?.newRows ?? 0} request${summary?.newRows === 1 ? "" : "s"}`}
+            {replacing ? "Replacing…" : pending ? "Importing…" : replaceMonth ? `Replace with ${(summary?.newRows ?? 0) + (summary?.updateRows ?? 0)} requests` : `Import ${summary?.newRows ?? 0} new${summary?.updateRows ? ` + update ${summary.updateRows}` : ""}`}
           </button>
           {!onlyTeamId && (
             <label className="inline-flex items-center gap-2 text-sm font-medium text-destructive">

@@ -15,6 +15,18 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type { Category } from "@/types/category";
 import type { Team } from "@/types/team";
 
+function existingMap(rows: { id: string; team_id: string; notion_id: string }[]) {
+  const map = new Map<string, string[]>();
+  for (const r of rows) {
+    const key = existingKey(r.team_id, r.notion_id);
+    map.set(key, [...(map.get(key) ?? []), r.id]);
+  }
+  return map;
+}
+
+const markdownDescription = (row: { usage: string; workArea: string }) =>
+  `Source: Markdown import. Usage Location: ${row.usage}. Work Area: ${row.workArea}.`;
+
 // Re-parses and re-classifies server-side; the client preview is never trusted.
 async function getMarkdownContext(formData: FormData, onlyTeamId?: string, ignoreExisting = false) {
   const markdown = text(formData, "markdown");
@@ -28,7 +40,7 @@ async function getMarkdownContext(formData: FormData, onlyTeamId?: string, ignor
   const [{ data: categories, error: categoryError }, { data: teams, error: teamError }, existingResult] = await Promise.all([
     supabase.from("categories").select("id,name").order("name"),
     supabase.from("teams").select("id,name,short_name"),
-    supabase.from("requests").select("team_id,notion_id").in("notion_id", ids),
+    supabase.from("requests").select("id,team_id,notion_id").in("notion_id", ids),
   ]);
   const failure = categoryError ?? teamError ?? existingResult.error;
   if (failure) throw new Error(failure.message);
@@ -37,7 +49,7 @@ async function getMarkdownContext(formData: FormData, onlyTeamId?: string, ignor
     month,
     teams: (teams ?? []).map((t) => ({ id: t.id, name: t.name, shortName: t.short_name })) as Team[],
     categories: (categories ?? []) as Category[],
-    existing: ignoreExisting ? new Set() : new Set((existingResult.data ?? []).map((r) => existingKey(r.team_id, r.notion_id))),
+    existing: ignoreExisting ? new Map() : existingMap(existingResult.data ?? []),
     onlyTeamId,
   });
   return { supabase, rows, summary: summarizeMarkdownRows(rows), year: month.slice(0, 4) };
@@ -71,7 +83,7 @@ function markdownRequestPayload(pmId: string, year: string, rows: Awaited<Return
     estimated_hours: 0,
     actual_hours: null,
     output_count: row.outputCount,
-    description: `Source: Markdown import. Usage Location: ${row.usage}. Work Area: ${row.workArea}.`,
+    description: markdownDescription(row),
     figma_url: null,
     drive_url: null,
   }));
@@ -89,10 +101,22 @@ export async function importMarkdownRequests(_state: { error?: string } | null, 
     return { error: error instanceof Error ? error.message : "Invalid Markdown import" };
   }
   const { supabase, rows, summary, year } = context;
-  const newRows = rows.filter((row) => row.status === "new");
-  if (!newRows.length) return { error: `No new requests to import (${summary.duplicateRows} duplicate, ${summary.invalidRows} invalid)` };
-  const { error } = await supabase.from("requests").insert(markdownRequestPayload(pm.id, year, rows));
-  if (error) return { error: error.message };
+  if (!summary.newRows && !summary.updateRows) return { error: `Nothing to import (${summary.invalidRows} invalid)` };
+  // Rows already in the DB (same team + Notion ID) are updated, not skipped.
+  for (const row of rows.filter((r) => r.status === "update")) {
+    const { error } = await supabase.from("requests").update({
+      title: row.title,
+      category_id: row.categoryId,
+      output_count: row.outputCount,
+      description: markdownDescription(row),
+    }).in("id", row.existingIds ?? []);
+    if (error) return { error: `Could not update ${row.notionId}: ${error.message}` };
+  }
+  const payload = markdownRequestPayload(pm.id, year, rows);
+  if (payload.length) {
+    const { error } = await supabase.from("requests").insert(payload);
+    if (error) return { error: error.message };
+  }
   revalidatePath("/dashboard");
   revalidatePath("/requests");
   revalidatePath("/teams");
@@ -296,7 +320,7 @@ export async function replaceMarkdownMonth(_state: { error?: string } | null, fo
   }
   const { supabase, rows, summary, year } = context;
   const newRows = rows.filter((row) => row.status === "new");
-  if (!newRows.length) return { error: `Nothing to import; month was not changed (${summary.duplicateRows} duplicate, ${summary.invalidRows} invalid)` };
+  if (!newRows.length) return { error: `Nothing to import; month was not changed (${summary.invalidRows} invalid)` };
 
   let range: { start: string; end: string };
   try {

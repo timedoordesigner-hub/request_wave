@@ -71,15 +71,19 @@ export type MarkdownImportRow = MarkdownSourceRow & {
   teamName: string | null;
   categoryId: string | null;
   categoryName: string | null;
-  status: "new" | "duplicate" | "invalid";
+  // "update": (team, Notion ID) already exists; import overwrites its title, work area and output.
+  status: "new" | "update" | "invalid";
   reason?: string;
+  note?: string; // informational; the row is still imported
+  existingIds?: string[];
 };
 
 export type MarkdownImportSummary = {
   sourceRows: number;
   newRows: number;
   newOutputs: number;
-  duplicateRows: number;
+  updateRows: number;
+  updateOutputs: number;
   invalidRows: number;
   byTeam: Record<string, { rows: number; outputs: number }>;
 };
@@ -88,7 +92,7 @@ export type MarkdownClassifyOptions = {
   month: string; // YYYY-MM, authoritative for every row
   teams: Team[];
   categories: Category[];
-  existing: Set<string>; // existingKey(teamId, notionId)
+  existing: Map<string, string[]>; // existingKey(teamId, notionId) -> request ids
   onlyTeamId?: string; // team page: other teams' entries become invalid
 };
 
@@ -98,54 +102,144 @@ export function normalizeMarkdownValue(value: string): string {
   return tokenKey(value);
 }
 
-const columnPatterns: [keyof MarkdownSourceRow, RegExp][] = [
-  ["notionId", /^(notion )?id$|^no.?$/],
-  ["usage", /location|lokasi|team|tim|penggunaan/],
-  ["workArea", /work ?area|project|category|kategori|area/],
-  ["outputCount", /output|jumlah/],
-  ["title", /task|title|judul|name|nama/],
+type Field = keyof MarkdownSourceRow;
+const columnPatterns: [Field, RegExp][] = [
+  ["notionId", /^(notion\s*)?id$|^no\.?$|^kode$/],
+  ["usage", /location|lokasi|\bteam\b|\btim\b|penggunaan|usage/],
+  ["workArea", /work\s*area|project|category|kategori|\barea\b/],
+  ["outputCount", /output|jumlah|qty|total/],
+  ["title", /task|title|judul|name|nama|deskripsi/],
 ];
+const defaultOrder: Field[] = ["notionId", "title", "usage", "workArea", "outputCount"];
+const idPattern = /DESIGN[-_\s]?\d+/i;
 
-// Cells may hold links "[DESIGN-1](url)" or markdown noise; keep the readable text.
-const cleanCell = (cell: string) => cell.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").trim();
-const splitRow = (line: string) => line.trim().replace(/^\||\|$/g, "").split("|").map(cleanCell);
+// Strips what breaks matching but is invisible: BOM, zero-width chars, NBSP, full-width forms,
+// and markdown links "[DESIGN-1](url)" / bold / code ticks.
+const cleanCell = (cell: string) =>
+  cell
+    .normalize("NFKC")
+    .replace(/[​-‍⁠﻿]/g, "")
+    .replace(/ /g, " ")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/<br\s*\/?>/gi, " ")
+    .replace(/\*\*|__|`/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 
-// Default column order: ID | Task | Location | Work Area | Output. A header row (any order,
-// e.g. "Usage Location | ID | Output Task | Project / Work Area | Task Title") overrides it.
-// A trailing deadline cell is ignored.
-export function parseTaskMarkdown(text: string): MarkdownSourceRow[] {
-  const order: (keyof MarkdownSourceRow)[] = ["notionId", "title", "usage", "workArea", "outputCount"];
-  let columns = order;
+// Splits on "|" but keeps an escaped "\|" inside the cell.
+function splitPipeRow(line: string): string[] {
+  const cells: string[] = [];
+  let cell = "";
+  const body = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === "\\" && body[i + 1] === "|") { cell += "|"; i++; }
+    else if (body[i] === "|") { cells.push(cell); cell = ""; }
+    else cell += body[i];
+  }
+  cells.push(cell);
+  return cells.map(cleanCell);
+}
+
+function splitCsvRow(line: string): string[] {
+  const cells: string[] = [];
+  let cell = "";
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quoted) {
+      if (ch === '"' && line[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === "," || ch === "\t" || ch === ";") { cells.push(cell); cell = ""; }
+    else cell += ch;
+  }
+  cells.push(cell);
+  return cells.map(cleanCell);
+}
+
+const isSeparator = (cells: string[]) => cells.some(Boolean) && cells.every((c) => /^:?-{2,}:?$|^$/.test(c.replace(/\s/g, "")));
+
+function mapHeader(cells: string[]): Field[] | null {
+  const mapped = cells.map((c) => columnPatterns.find(([, re]) => re.test(c.toLowerCase()))?.[0]);
+  if (!mapped.includes("notionId") || !mapped.includes("title")) return null;
+  // An unrecognised header word keeps the default field for that position when it is still free.
+  return mapped.map((m, i) => m ?? (defaultOrder[i] && !mapped.includes(defaultOrder[i]) ? defaultOrder[i] : undefined)) as Field[];
+}
+
+// "2", "2 outputs", "2.0" -> 2. Anything else ("1.5", "abc", "-1") -> NaN so it is reported, not guessed.
+function parseOutput(raw: string): number | null {
+  const value = raw.replace(/\b(outputs?|pcs|buah|items?)\b/gi, "").replace(/\s/g, "");
+  if (!value) return null;
+  return /^\d+([.,]0+)?$/.test(value) ? Number(value.replace(/[.,]0+$/, "")) : Number.NaN;
+}
+
+function toRow(cells: string[], columns: Field[]): MarkdownSourceRow {
+  const row: Record<string, string> = { notionId: "", title: "", usage: "", workArea: "", outputCount: "" };
+  cells.forEach((cell, i) => { const key = columns[i]; if (key && !row[key]) row[key] = cell; });
+  // The ID may sit in an unexpected column: take the first cell that looks like one.
+  const idCell = idPattern.test(row.notionId) ? row.notionId : cells.find((c) => idPattern.test(c)) ?? row.notionId;
+  const id = idCell.match(idPattern)?.[0];
+  return {
+    notionId: id ? id.toUpperCase().replace(/^DESIGN[_\s]?/, "DESIGN-").replace(/^DESIGN--/, "DESIGN-") : idCell,
+    title: row.title,
+    usage: row.usage,
+    workArea: row.workArea,
+    outputCount: parseOutput(row.outputCount),
+  };
+}
+
+// Pipe tables. Default column order: ID | Task | Location | Work Area | Output. The header row
+// (any order/language, e.g. "Usage Location | ID | Output Task | Project / Work Area | Task Title")
+// overrides it; extra columns such as Deadline are ignored. Inside a table with a recognised header,
+// a row without an ID is still returned so it is reported as invalid instead of silently vanishing.
+function parsePipeTables(text: string): MarkdownSourceRow[] {
   const rows: MarkdownSourceRow[] = [];
+  let columns = defaultOrder;
+  let inTable = false;
+  let previous: string[] | null = null;
   for (const line of text.split(/\r?\n/)) {
-    if (!line.trim().startsWith("|")) continue;
-    const cells = splitRow(line);
-    if (/^-*:?-+:?$/.test(cells[0]?.replace(/\s/g, "") ?? "")) continue; // |---|---|
-    if (!cells.some((c) => /^DESIGN-/i.test(c))) {
-      const mapped = cells.map((c) => columnPatterns.find(([, re]) => re.test(c.toLowerCase()))?.[0]);
-      if (mapped.includes("notionId") && mapped.includes("title")) {
-        // Unrecognised header cells fall back to the default column at that position,
-        // unless that field is already claimed by another header.
-        columns = mapped.map((m, i) => m ?? (order[i] && !mapped.includes(order[i]) ? order[i] : undefined)) as (keyof MarkdownSourceRow)[];
-      }
+    if (!line.includes("|")) { previous = null; inTable = false; continue; }
+    const cells = splitPipeRow(line);
+    if (isSeparator(cells)) {
+      const header: Field[] | null = previous && mapHeader(previous);
+      inTable = !!header;
+      columns = header ?? defaultOrder;
+      previous = null;
       continue;
     }
-    const row = { notionId: "", title: "", usage: "", workArea: "", output: "" } as Record<string, string>;
-    cells.forEach((cell, i) => {
-      const key = columns[i];
-      if (!key) return;
-      const field = key === "outputCount" ? "output" : key;
-      if (!row[field]) row[field] = cell;
-    });
-    rows.push({
-      notionId: row.notionId.toUpperCase().replace(/^DESIGN_/, "DESIGN-"),
-      title: row.title,
-      usage: row.usage,
-      workArea: row.workArea,
-      outputCount: row.output.trim() ? Number(row.output.trim()) : null,
-    });
+    if (cells.some((c) => idPattern.test(c)) || (inTable && cells.some(Boolean))) { rows.push(toRow(cells, columns)); continue; }
+    previous = cells; // possibly a header; confirmed by the separator line after it
   }
   return rows;
+}
+
+// Fallback for CSV / TSV / Notion "table as text" exports: a header line, then one row per line.
+function parseDelimited(text: string): MarkdownSourceRow[] {
+  let source = text.trim();
+  // Some exports wrap everything in one quoted string with literal "\n" escapes.
+  if (source.startsWith('"') && !source.includes("\n")) {
+    try { const decoded = JSON.parse(source); if (typeof decoded === "string") source = decoded; } catch { /* keep raw */ }
+  }
+  const rows: MarkdownSourceRow[] = [];
+  let columns: Field[] | null = null;
+  for (const line of source.split(/\r?\n/)) {
+    if (!idPattern.test(line)) {
+      // "[18]{ID:string,Output Task:string,...}" style header, or a plain CSV header
+      const names = line.match(/\{([^}]*)\}/)?.[1]?.split(",").map((n) => cleanCell(n.replace(/:\s*\w+$/, "")));
+      const header = mapHeader(names ?? splitCsvRow(line));
+      if (header) columns = header;
+      continue;
+    }
+    if (columns) rows.push(toRow(splitCsvRow(line), columns));
+  }
+  return rows;
+}
+
+export function parseTaskMarkdown(text: string): MarkdownSourceRow[] {
+  const clean = text.replace(/^﻿/, "");
+  const piped = parsePipeTables(clean);
+  return piped.length ? piped : parseDelimited(clean);
 }
 
 const tidy = (value: string) => value.replace(/\s+/g, " ").trim();
@@ -172,7 +266,12 @@ const teamKey = (name: string) => compact(name.replace(/^\s*\[team\]\s*-?\s*/i, 
 
 function matchTeam(key: string, teams: Team[], marked: boolean): Team | null {
   const exact = teams.find((t) => teamKey(t.name) === key || compact(t.name) === key || (t.shortName && compact(t.shortName) === key && teams.filter((o) => o.shortName === t.shortName).length === 1));
-  if (exact || !marked) return exact ?? null;
+  if (exact) return exact;
+  if (!marked) {
+    // Bare "YCWC" -> "Big Event YCWC": a whole word of exactly one team name.
+    const byWord = key.length >= 4 ? teams.filter((t) => t.name.toLowerCase().split(/[^a-z0-9]+/).includes(key)) : [];
+    return byWord.length === 1 ? byWord[0] : null;
+  }
   // "Expansion" vs "Expansion Team": a single containment hit is safe enough.
   const inside = teams.filter((t) => {
     const tk = teamKey(t.name);
@@ -224,15 +323,23 @@ export function classifyMarkdownRows(sourceRows: MarkdownSourceRow[], options: M
     if (!source.title) return invalid("Title is missing");
     if (source.outputCount === null || !Number.isInteger(source.outputCount) || source.outputCount < 1) return invalid("Output Task must be a positive whole number");
     if (!category) return invalid(source.workArea ? `Work Area "${source.workArea}" not in Manage > Work Areas` : "Work Area is blank");
-    if (!found.length && !unknown.length) return invalid("No [Team] found in Usage Location");
+    // Branch-only locations ("[Bekasi] Harapan Indah", "[Event] Empty") carry no team. Earlier
+    // imports filed those under Expansion, so do the same and flag it in the preview.
+    let note: string | undefined;
+    if (!found.length && !unknown.length) {
+      const fallback = teams.find((t) => teamKey(t.name) === "expansion");
+      if (!fallback) return invalid("No [Team] in Usage Location and no Expansion team to fall back on");
+      found.push(fallback);
+      note = "No team in Usage Location, filed under Expansion";
+    }
 
     const entries: MarkdownImportRow[] = unknown.map((name) => ({ ...base, status: "invalid", reason: `Team "${name}" not in Manage > Teams` }));
     for (const team of found) {
-      const entry = { ...base, teamId: team.id, teamName: displayTeamName(team.name) };
+      const entry = { ...base, teamId: team.id, teamName: displayTeamName(team.name), note };
       const key = existingKey(team.id, source.notionId);
       if (onlyTeamId && team.id !== onlyTeamId) entries.push({ ...entry, status: "invalid", reason: "Belongs to another team" });
       else if (seen.has(key)) entries.push({ ...entry, status: "invalid", reason: "Duplicate Notion ID in this file" });
-      else if (existing.has(key)) { seen.add(key); entries.push({ ...entry, status: "duplicate", reason: "Already exists for this team" }); }
+      else if (existing.has(key)) { seen.add(key); entries.push({ ...entry, status: "update", existingIds: existing.get(key) }); }
       else { seen.add(key); entries.push({ ...entry, status: "new" }); }
     }
     return entries;
@@ -241,8 +348,9 @@ export function classifyMarkdownRows(sourceRows: MarkdownSourceRow[], options: M
 
 export function summarizeMarkdownRows(rows: MarkdownImportRow[]): MarkdownImportSummary {
   const fresh = rows.filter((row) => row.status === "new");
+  const updated = rows.filter((row) => row.status === "update");
   const byTeam: MarkdownImportSummary["byTeam"] = {};
-  for (const row of fresh) {
+  for (const row of [...fresh, ...updated]) {
     const name = row.teamName ?? "";
     byTeam[name] ??= { rows: 0, outputs: 0 };
     byTeam[name].rows += 1;
@@ -252,7 +360,8 @@ export function summarizeMarkdownRows(rows: MarkdownImportRow[]): MarkdownImport
     sourceRows: rows.length,
     newRows: fresh.length,
     newOutputs: fresh.reduce((total, row) => total + (row.outputCount ?? 0), 0),
-    duplicateRows: rows.filter((row) => row.status === "duplicate").length,
+    updateRows: updated.length,
+    updateOutputs: updated.reduce((total, row) => total + (row.outputCount ?? 0), 0),
     invalidRows: rows.filter((row) => row.status === "invalid").length,
     byTeam,
   };
