@@ -5,7 +5,6 @@ import { usePathname } from "next/navigation";
 import Image from "next/image";
 import { useEffect } from "react";
 import { CalendarDays, ExternalLink, Globe2, ListChecks, PanelsTopLeft, Settings2, Users, X } from "lucide-react";
-import cobee from "@/cobee/Cobee 02.png";
 import timedoorLogo from "@/timedoor-academy-2022-black-green.png";
 import { Button } from "@/components/ui/button";
 import InfoTooltip from "@/components/ui/info-tooltip";
@@ -92,7 +91,7 @@ export default function NavigationDrawer({
             );
           })}
         </nav>
-        <p className="mt-auto px-3 text-[11px] font-medium uppercase tracking-[0.12em] text-sidebar-foreground/55">Resources</p>
+        <p className="mt-auto px-3 text-[11px] font-medium uppercase tracking-[0.12em] text-sidebar-foreground/55">Related Links</p>
         <div className="mt-3 flex items-center gap-1">
           <a
             href="https://design-library-rosy.vercel.app/"
@@ -108,11 +107,6 @@ export default function NavigationDrawer({
             <span className="sr-only">(opens in a new tab)</span>
           </a>
           <InfoTooltip label="Design Library" text="Browse approved design references, assets, and resources. Opens in a new tab." />
-        </div>
-        <div className="mt-4 overflow-hidden rounded-2xl border border-sidebar-border bg-sidebar-accent/60 px-3 pt-3">
-          <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-sidebar-foreground/55">Keep it moving</p>
-          <p className="mt-1 max-w-[125px] text-xs leading-5 text-sidebar-foreground/75">Your design queue is in good hands.</p>
-          <Image src={cobee} alt="" sizes="100px" className="ml-auto mt-1 block h-auto w-24" />
         </div>
       </aside>
     </>
