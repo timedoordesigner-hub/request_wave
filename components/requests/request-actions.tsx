@@ -22,7 +22,7 @@ export default function RequestActions({
       <Link
         href={`/requests/${requestId}/edit?returnTo=${encodeURIComponent(returnTo)}`}
         aria-label={`Edit ${title}`}
-        className="flex size-8 items-center justify-center rounded-full bg-[#FFB400]/15 text-[#a66f00] transition-colors hover:bg-[#FFB400]/25 dark:text-[#ffd166]"
+        className="flex size-8 items-center justify-center rounded-full bg-[#f59e0b]/15 text-[#b45309] transition-colors hover:bg-[#f59e0b]/25 dark:text-[#fcd34d]"
       >
         <Pencil className="size-4" />
       </Link>

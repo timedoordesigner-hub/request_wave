@@ -63,7 +63,7 @@ export default function TeamRequestsTable({
             return (
               <tr
                 key={team.id}
-                className="border-b-2 border-[#e0e0e0] last:border-0 transition-colors hover:bg-primary/[0.03] dark:border-[#4a4664]"
+                className="border-b border-border/70 last:border-0 transition-colors hover:bg-[#16a34a]/[0.05] "
               >
                 <th
                   scope="row"

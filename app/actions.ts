@@ -11,8 +11,11 @@ import {
   parseTaskMarkdown,
   summarizeMarkdownRows,
 } from "@/lib/markdown-import";
+import { isMissingTable } from "@/lib/db-errors";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import type { Branch } from "@/types/branch";
 import type { Category } from "@/types/category";
+import type { Pic } from "@/types/pic";
 import type { Team } from "@/types/team";
 
 function existingMap(rows: { id: string; team_id: string; notion_id: string }[]) {
@@ -30,6 +33,11 @@ const markdownDescription = (row: { usage: string; workArea: string }) =>
 // Re-parses and re-classifies server-side; the client preview is never trusted.
 async function getMarkdownContext(formData: FormData, onlyTeamId?: string, ignoreExisting = false) {
   const markdown = text(formData, "markdown");
+  let teamOverrides: Record<string, string> = {};
+  try {
+    const parsed = JSON.parse(String(formData.get("teamOverrides") ?? "{}"));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) teamOverrides = parsed as Record<string, string>;
+  } catch { /* ignore malformed overrides */ }
   const month = `${text(formData, "year")}-${text(formData, "month")}`;
   const sourceRows = parseTaskMarkdown(markdown);
   if (!sourceRows.length) throw new Error("No DESIGN rows found in the Markdown file");
@@ -37,18 +45,32 @@ async function getMarkdownContext(formData: FormData, onlyTeamId?: string, ignor
 
   const supabase = await createSupabaseServerClient();
   const ids = [...new Set(sourceRows.map((row) => row.notionId))];
-  const [{ data: categories, error: categoryError }, { data: teams, error: teamError }, existingResult] = await Promise.all([
+  const [{ data: categories, error: categoryError }, { data: teams, error: teamError }, branchResult, existingResult, picResult] = await Promise.all([
     supabase.from("categories").select("id,name").order("name"),
     supabase.from("teams").select("id,name,short_name"),
+    supabase.from("branches").select("id,name,region"),
     supabase.from("requests").select("id,team_id,notion_id").in("notion_id", ids),
+    supabase.from("pics").select("id,name"),
   ]);
-  const failure = categoryError ?? teamError ?? existingResult.error;
+  const failure = categoryError ?? teamError ?? (isMissingTable(branchResult.error) ? null : branchResult.error) ?? existingResult.error ?? (isMissingTable(picResult.error) ? null : picResult.error);
   if (failure) throw new Error(failure.message);
+
+  // Teams the user picked for rows whose Usage Location names no team. Only known team ids count.
+  const teamNameById = new Map((teams ?? []).map((t) => [t.id, t.name] as const));
+  for (const row of sourceRows) {
+    const picked = teamOverrides[row.notionId];
+    if (typeof picked === "string" && teamNameById.has(picked) && !/[team]/i.test(row.usage)) {
+      const name = teamNameById.get(picked)!;
+      row.usage = `${row.usage ? `${row.usage}, ` : ""}${/^\s*\[team\]/i.test(name) ? name : `[Team] ${name}`}`;
+    }
+  }
 
   const rows = classifyMarkdownRows(sourceRows, {
     month,
     teams: (teams ?? []).map((t) => ({ id: t.id, name: t.name, shortName: t.short_name })) as Team[],
     categories: (categories ?? []) as Category[],
+    branches: (isMissingTable(branchResult.error) ? [] : branchResult.data ?? []) as Branch[],
+    pics: (isMissingTable(picResult.error) ? [] : picResult.data ?? []) as Pic[],
     existing: ignoreExisting ? new Map() : existingMap(existingResult.data ?? []),
     onlyTeamId,
   });
@@ -65,7 +87,46 @@ export async function previewMarkdownImport(formData: FormData) {
   }
 }
 
-function markdownRequestPayload(pmId: string, year: string, rows: Awaited<ReturnType<typeof getMarkdownContext>>["rows"]) {
+type ImportRows = Awaited<ReturnType<typeof getMarkdownContext>>["rows"];
+type SupabaseClient = Awaited<ReturnType<typeof createSupabaseServerClient>>;
+
+const MIGRATION_HINT = "Jalankan supabase/migrations/0006_branch_atomic_saves.sql lalu 0007_atomic_branch_updates.sql di Supabase SQL Editor.";
+
+function rpcMessage(error: { code?: string; message: string }): string {
+  return error.code === "PGRST202" || error.code === "42883" ? `Fungsi database belum ada. ${MIGRATION_HINT}` : error.message;
+}
+
+// What a Markdown row adds to a request besides its own columns: branches, and PICs when the file has a PIC column.
+// "pic_ids" is left out when the file gave no PIC for the row, so the request's saved PICs stay untouched.
+function linkFields(row: ImportRows[number]) {
+  return {
+    branch_ids: row.branchIds,
+    ...(row.picSet ? { pic_ids: row.picIds, new_pics: row.newPics } : {}),
+  };
+}
+
+// request id (generated for the payload) -> link fields of its Markdown row.
+function markdownLinkMap(payload: { id: string; notion_id: string; team_id: string | null }[], rows: ImportRows) {
+  const byKey = new Map(rows.filter((row) => row.teamId).map((row) => [existingKey(row.teamId!, row.notionId), linkFields(row)] as const));
+  return new Map(payload.map((request) => [request.id, byKey.get(existingKey(request.team_id ?? "", request.notion_id)) ?? { branch_ids: [] }] as const));
+}
+
+/** Older databases ignore PIC fields silently; refuse instead of dropping PICs. */
+async function ensurePicSupport(supabase: SupabaseClient, rows: ImportRows): Promise<string | null> {
+  if (!rows.some((row) => row.status !== "invalid" && row.picSet)) return null;
+  const { error } = await supabase.rpc("pic_support");
+  return error ? "Database belum mendukung PIC. Jalankan supabase/migrations/0008_pics.sql lalu 0009_pics_in_saves.sql di Supabase SQL Editor." : null;
+}
+
+/** Insert requests and their branch links in one database transaction. Returns an error message or null. */
+async function insertRequestsAtomic(supabase: SupabaseClient, requests: { id: string }[], linksByRequest: Map<string, { branch_ids: string[]; pic_ids: string[] }>) {
+  if (!requests.length) return null;
+  const body = requests.map((request) => ({ ...request, ...(linksByRequest.get(request.id) ?? { branch_ids: [], pic_ids: [] }) }));
+  const { error } = await supabase.rpc("create_requests_with_branches", { p_requests: body });
+  return error ? rpcMessage(error) : null;
+}
+
+function markdownRequestPayload(pmId: string, year: string, rows: ImportRows) {
   return rows.filter((row) => row.status === "new").map((row) => ({
     id: crypto.randomUUID(),
     request_code: `REQ-${year}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
@@ -102,21 +163,21 @@ export async function importMarkdownRequests(_state: { error?: string } | null, 
   }
   const { supabase, rows, summary, year } = context;
   if (!summary.newRows && !summary.updateRows) return { error: `Nothing to import (${summary.invalidRows} invalid)` };
-  // Rows already in the DB (same team + Notion ID) are updated, not skipped.
-  for (const row of rows.filter((r) => r.status === "update")) {
-    const { error } = await supabase.from("requests").update({
-      title: row.title,
-      category_id: row.categoryId,
-      output_count: row.outputCount,
-      description: markdownDescription(row),
-    }).in("id", row.existingIds ?? []);
-    if (error) return { error: `Could not update ${row.notionId}: ${error.message}` };
-  }
+  // Existing requests + their branches update together in one transaction.
+  const updates = rows.filter((row) => row.status === "update").flatMap((row) => (row.existingIds ?? []).map((id) => ({
+    id, title: row.title, notion_id: row.notionId, team_id: row.teamId,
+    category_id: row.categoryId, output_count: row.outputCount,
+    description: markdownDescription(row), ...linkFields(row),
+  })));
   const payload = markdownRequestPayload(pm.id, year, rows);
-  if (payload.length) {
-    const { error } = await supabase.from("requests").insert(payload);
-    if (error) return { error: error.message };
-  }
+  const linkMap = markdownLinkMap(payload, rows);
+  const picProblem = await ensurePicSupport(supabase, rows);
+  if (picProblem) return { error: picProblem };
+  const { error: importError } = await supabase.rpc("import_requests_with_branches", {
+    p_updates: updates,
+    p_new: payload.map((request) => ({ ...request, ...(linkMap.get(request.id) ?? { branch_ids: [] }) })),
+  });
+  if (importError) return { error: `Tidak ada yang tersimpan: ${rpcMessage(importError)}` };
   revalidatePath("/dashboard");
   revalidatePath("/requests");
   revalidatePath("/teams");
@@ -170,11 +231,33 @@ function editableRequestPayload(formData: FormData) {
   };
 }
 
+/** Branch ids ticked in a form, de-duplicated and checked against the branches table. */
+async function verifiedBranchIds(supabase: SupabaseClient, formData: FormData): Promise<string[]> {
+  const ids = [...new Set(formData.getAll("branchId").map((value) => String(value).trim()).filter(Boolean))];
+  if (!ids.length) return [];
+  if (ids.length > 50) throw new Error("Too many branches selected");
+  const { data, error } = await supabase.from("branches").select("id").in("id", ids);
+  if (error) throw new Error(error.message);
+  if ((data ?? []).length !== ids.length) throw new Error("Invalid branch");
+  return ids;
+}
+
+/** PIC ids ticked in a form, de-duplicated and checked against the pics table. */
+async function verifiedPicIds(supabase: SupabaseClient, ids: string[]): Promise<string[]> {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return [];
+  const { data, error } = await supabase.from("pics").select("id").in("id", unique);
+  if (error) throw new Error(error.message);
+  if ((data ?? []).length !== unique.length) throw new Error("Invalid PIC");
+  return unique;
+}
+
 function bulkRows(formData: FormData): BulkRow[] {
   return parseBulkRows(
     formData.getAll("title").map(String),
     formData.getAll("notionId").map(String),
     formData.getAll("outputCount").map(String),
+    formData.getAll("picIds").map(String),
   );
 }
 
@@ -228,28 +311,29 @@ export async function createRequests(
   }
 
   const supabase = await verifyReferences(shared);
+  let branchIds: string[];
+  try {
+    branchIds = await verifiedBranchIds(supabase, formData);
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Invalid branch" };
+  }
+  let rowPics: string[][];
+  try {
+    const allowed = await verifiedPicIds(supabase, rows.flatMap((row) => row.picIds));
+    rowPics = rows.map((row) => row.picIds.filter((id) => allowed.includes(id)));
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Invalid PIC" };
+  }
   const year = date.slice(0, 4);
-  const { error } = await supabase.from("requests").insert(
-    rows.map((row) => ({
-      id: crypto.randomUUID(),
-      request_code: `REQ-${year}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
-      notion_id: row.notionId,
-      title: row.title,
-      ...shared,
-      request_date: date,
-      deadline: date,
-      completed_date: date,
-      priority: "medium" as const,
-      status: "done" as const,
-      estimated_hours: 0,
-      actual_hours: null,
-      output_count: row.outputCount,
-      description: null,
-      figma_url: null,
-      drive_url: null,
-    })),
-  );
-  if (error) return { error: error.message };
+  const created = rows.map((row) => ({
+    id: crypto.randomUUID(), request_code: `REQ-${year}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+    notion_id: row.notionId, title: row.title, ...shared,
+    request_date: date, deadline: date, completed_date: date,
+    priority: "medium" as const, status: "done" as const, estimated_hours: 0,
+    actual_hours: null, output_count: row.outputCount, description: null, figma_url: null, drive_url: null,
+  }));
+  const createError = await insertRequestsAtomic(supabase, created, new Map(created.map((request, index) => [request.id, { branch_ids: branchIds, pic_ids: rowPics[index] }] as const)));
+  if (createError) return { error: `Tidak ada request yang tersimpan: ${createError}` };
 
   revalidatePath("/dashboard");
   revalidatePath("/requests");
@@ -263,8 +347,13 @@ export async function updateRequest(formData: FormData) {
   const returnTo = safeReturnPath(formData, "/requests");
   const payload = editableRequestPayload(formData);
   const supabase = await verifyEditableReferences(payload.team_id, payload.category_id);
-  const { error } = await supabase.from("requests").update(payload).eq("id", id);
-  if (error) throw new Error(error.message);
+  const branchIds = await verifiedBranchIds(supabase, formData);
+  // The edit form always shows the PIC field, so its picks (even none) replace the saved PICs.
+  const picIds = await verifiedPicIds(supabase, formData.getAll("picId").map((value) => String(value).trim()).filter(Boolean));
+  const { error } = await supabase.rpc("update_requests_with_branches", {
+    p_updates: [{ id, ...payload, branch_ids: branchIds, pic_ids: picIds }],
+  });
+  if (error) throw new Error(rpcMessage(error));
   revalidatePath("/dashboard");
   revalidatePath("/requests");
   revalidatePath("/teams");
@@ -328,23 +417,14 @@ export async function replaceMarkdownMonth(_state: { error?: string } | null, fo
   } catch (error) {
     return { error: error instanceof Error ? error.message : "Invalid month" };
   }
-  const { data: existingMonthRows, error: selectError } = await supabase
-    .from("requests")
-    .select("id")
-    .gte("request_date", range.start)
-    .lt("request_date", range.end);
-  if (selectError) return { error: selectError.message };
-  const monthIds = (existingMonthRows ?? []).map((row) => row.id);
-  for (let start = 0; start < monthIds.length; start += 100) {
-    const { error: deleteError } = await supabase
-      .from("requests")
-      .delete()
-      .in("id", monthIds.slice(start, start + 100));
-    if (deleteError) return { error: deleteError.message };
-  }
-
-  const { error: insertError } = await supabase.from("requests").insert(markdownRequestPayload(pm.id, year, rows));
-  if (insertError) return { error: `Month cleared, but import failed: ${insertError.message}` };
+  if (summary.invalidRows) return { error: `Bulan tidak diubah: ${summary.invalidRows} baris perlu diperbaiki.` };
+  const replacePayload = markdownRequestPayload(pm.id, year, rows);
+  const linkMap = markdownLinkMap(replacePayload, rows);
+  const picProblem = await ensurePicSupport(supabase, rows);
+  if (picProblem) return { error: picProblem };
+  const replaceBody = replacePayload.map((request) => ({ ...request, ...(linkMap.get(request.id) ?? { branch_ids: [] }) }));
+  const { error: replaceError } = await supabase.rpc("replace_month_with_branches", { p_start: range.start, p_end: range.end, p_requests: replaceBody });
+  if (replaceError) return { error: `Bulan tidak diubah: ${rpcMessage(replaceError)}` };
   revalidatePath("/dashboard");
   revalidatePath("/requests");
   revalidatePath("/teams");

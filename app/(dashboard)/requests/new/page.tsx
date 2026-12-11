@@ -1,28 +1,24 @@
 import Link from "next/link";
+import PageHeader from "@/components/ui/page-header";
 import BulkRequestForm from "@/components/requests/bulk-request-form";
 import MarkdownImportForm from "@/components/requests/markdown-import-form";
-import { getCategories, getTeams } from "@/lib/data";
+import { getBranches, getCategories, getPics, getTeams } from "@/lib/data";
 import { requireRole } from "@/lib/permissions";
 
 export default async function NewRequestPage() {
   await requireRole("PM");
-  const [teams, categories] = await Promise.all([getTeams(), getCategories()]);
+  const [teams, categories, branches, pics] = await Promise.all([getTeams(), getCategories(), getBranches(), getPics()]);
   return (
-    <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6 lg:px-10">
-      <Link href="/requests" className="text-[13px] font-medium text-muted-foreground transition-colors hover:text-[#126915] dark:hover:text-[#b8fab8]">
+    <div className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6 sm:px-6 lg:px-10">
+      <Link href="/requests" className="text-[13px] font-medium text-muted-foreground transition-colors hover:text-[#15803d] dark:hover:text-[#b8fab8]">
         ← Back to requests
       </Link>
-      <header className="mt-6 border-b border-border pb-6">
-        <h1 className="text-3xl font-medium tracking-tight">Add completed designs</h1>
-        <p className="mt-2 text-[15px] text-muted-foreground">
-          Set the shared details, then add each completed design below.
-        </p>
-      </header>
-      <div className="mt-6 space-y-8">
-        <BulkRequestForm teams={teams} categories={categories} />
+      <PageHeader eyebrow="New request" title="Add completed designs" description="Set the shared details, then add each completed design below." />
+      <div className="space-y-8">
+        <BulkRequestForm teams={teams} categories={categories} branches={branches} pics={pics} />
         <section>
-          <h2 className="mb-3 text-xl font-medium tracking-tight">Or import a month from Markdown</h2>
-          <MarkdownImportForm />
+          <h2 className="mb-3 text-[15px] font-semibold tracking-tight">Or import a month from Markdown</h2>
+          <MarkdownImportForm availableTeams={teams} />
         </section>
       </div>
     </div>

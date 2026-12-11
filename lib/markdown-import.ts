@@ -1,5 +1,9 @@
 import { dateForMonth } from "@/lib/bulk-requests";
+import type { Branch } from "@/types/branch";
 import type { Category } from "@/types/category";
+import { matchUsageBranches } from "@/lib/branch-match";
+import { picKey, picSlug, splitPicNames, maxPicName } from "@/lib/pic-import";
+import type { Pic } from "@/types/pic";
 import { displayTeamName } from "@/lib/team-name";
 import type { Team } from "@/types/team";
 
@@ -62,6 +66,8 @@ export type MarkdownSourceRow = {
   usage: string;
   workArea: string;
   outputCount: number | null;
+  /** Raw PIC cell; present only when the file has a PIC column. */
+  pic?: string;
 };
 
 // One entry per (row, team): a row shared by two teams is imported once for each.
@@ -71,9 +77,19 @@ export type MarkdownImportRow = MarkdownSourceRow & {
   teamName: string | null;
   categoryId: string | null;
   categoryName: string | null;
+  branchIds: string[];
+  branchNames: string[];
+  /** True when the file has a PIC column with a value for this row: its PICs replace the saved ones. */
+  picSet: boolean;
+  picNames: string[];
+  picIds: string[];
+  /** PICs in this row that do not exist yet; created together with the import. */
+  newPics: Pic[];
   // "update": (team, Notion ID) already exists; import overwrites its title, work area and output.
   status: "new" | "update" | "invalid";
   reason?: string;
+  /** True when the only problem is a missing team: the user can pick one in the preview. */
+  needsTeam?: boolean;
   note?: string; // informational; the row is still imported
   existingIds?: string[];
 };
@@ -92,6 +108,8 @@ export type MarkdownClassifyOptions = {
   month: string; // YYYY-MM, authoritative for every row
   teams: Team[];
   categories: Category[];
+  branches?: Branch[];
+  pics?: Pic[];
   existing: Map<string, string[]>; // existingKey(teamId, notionId) -> request ids
   onlyTeamId?: string; // team page: other teams' entries become invalid
 };
@@ -104,6 +122,7 @@ export function normalizeMarkdownValue(value: string): string {
 
 type Field = keyof MarkdownSourceRow;
 const columnPatterns: [Field, RegExp][] = [
+  ["pic", /^pic$|^pic|pic$|requester|peminta/],
   ["notionId", /^(notion\s*)?id$|^no\.?$|^kode$/],
   ["usage", /location|lokasi|\bteam\b|\btim\b|penggunaan|usage/],
   ["workArea", /work\s*area|project|category|kategori|\barea\b/],
@@ -175,12 +194,13 @@ function parseOutput(raw: string): number | null {
 }
 
 function toRow(cells: string[], columns: Field[]): MarkdownSourceRow {
-  const row: Record<string, string> = { notionId: "", title: "", usage: "", workArea: "", outputCount: "" };
+  const row: Record<string, string> = { notionId: "", title: "", usage: "", workArea: "", outputCount: "", pic: "" };
   cells.forEach((cell, i) => { const key = columns[i]; if (key && !row[key]) row[key] = cell; });
   // The ID may sit in an unexpected column: take the first cell that looks like one.
   const idCell = idPattern.test(row.notionId) ? row.notionId : cells.find((c) => idPattern.test(c)) ?? row.notionId;
   const id = idCell.match(idPattern)?.[0];
   return {
+    ...(columns.includes("pic") ? { pic: row.pic } : {}),
     notionId: id ? id.toUpperCase().replace(/^DESIGN[_\s]?/, "DESIGN-").replace(/^DESIGN--/, "DESIGN-") : idCell,
     title: row.title,
     usage: row.usage,
@@ -302,40 +322,62 @@ function teamsFor(usage: string, teams: Team[]) {
 }
 
 export function classifyMarkdownRows(sourceRows: MarkdownSourceRow[], options: MarkdownClassifyOptions): MarkdownImportRow[] {
-  const { month, teams, categories, existing, onlyTeamId } = options;
+  const { month, teams, categories, existing, onlyTeamId, branches = [], pics = [] } = options;
   const date = dateForMonth(month); // throws on an invalid month
   const seen = new Set<string>();
+  // PIC names resolve to saved PICs (case/punctuation-insensitive); unknown names become new PICs, one id per person.
+  const picByKey = new Map(pics.map((pic) => [picKey(pic.name), pic] as const));
+  const usedPicIds = new Set(pics.map((pic) => pic.id));
+  const savedPicIds = new Set(pics.map((pic) => pic.id));
+  const resolvePic = (name: string): Pic => {
+    const known = picByKey.get(picKey(name));
+    if (known) return known;
+    const base = `pic-${picSlug(name) || "pic"}`;
+    let id = base;
+    for (let n = 2; usedPicIds.has(id); n++) id = `${base}-${n}`;
+    usedPicIds.add(id);
+    const pic = { id, name };
+    picByKey.set(picKey(name), pic);
+    return pic;
+  };
 
   return sourceRows.flatMap((source): MarkdownImportRow[] => {
     const { found, unknown } = teamsFor(source.usage, teams);
     const category = categoryFor(source.workArea, categories);
+    const location = matchUsageBranches(source.usage, branches);
+    const picCell = source.pic === undefined ? null : source.pic.trim();
+    const picNames = picCell ? splitPicNames(picCell) : [];
+    const resolved = picNames.map(resolvePic);
+    const picTooLong = picNames.find((name) => name.length > maxPicName);
     const base = {
       ...source,
+      picSet: picNames.length > 0,
+      picNames: resolved.map((pic) => pic.name),
+      picIds: resolved.map((pic) => pic.id),
+      // Every not-yet-saved PIC this row uses, so the row still saves if an earlier row that named it is skipped.
+      newPics: resolved.filter((pic) => !savedPicIds.has(pic.id)),
       date,
       teamId: null,
       teamName: found.map((t) => displayTeamName(t.name)).join(", ") || null,
       categoryId: category?.id ?? null,
       categoryName: category?.name ?? null,
+      branchIds: location.branches.map((branch) => branch.id),
+      branchNames: location.branches.map((branch) => branch.name),
     };
     const invalid = (reason: string): MarkdownImportRow[] => [{ ...base, status: "invalid", reason }];
 
     if (!/^DESIGN-[A-Za-z0-9_-]+$/.test(source.notionId)) return invalid("Notion ID is missing or invalid");
     if (!source.title) return invalid("Title is missing");
     if (source.outputCount === null || !Number.isInteger(source.outputCount) || source.outputCount < 1) return invalid("Output Task must be a positive whole number");
+    if (picTooLong) return invalid(`Nama PIC terlalu panjang: "${picTooLong.slice(0, 30)}…"`);
     if (!category) return invalid(source.workArea ? `Work Area "${source.workArea}" not in Manage > Work Areas` : "Work Area is blank");
-    // Branch-only locations ("[Bekasi] Harapan Indah", "[Event] Empty") carry no team. Earlier
-    // imports filed those under Expansion, so do the same and flag it in the preview.
-    let note: string | undefined;
-    if (!found.length && !unknown.length) {
-      const fallback = teams.find((t) => teamKey(t.name) === "expansion");
-      if (!fallback) return invalid("No [Team] in Usage Location and no Expansion team to fall back on");
-      found.push(fallback);
-      note = "No team in Usage Location, filed under Expansion";
-    }
+    if (branches.length && location.unknown.length) return invalid(`Branch ${location.unknown.map((name) => `"${name}"`).join(", ")} belum ada di Manage > Branches`);
+    // Do not infer a team from a location: a branch can be handled by different teams.
+    if (!found.length && !unknown.length) return [{ ...base, status: "invalid", reason: "Pilih team: Usage Location tidak mencantumkan team", needsTeam: true }];
 
     const entries: MarkdownImportRow[] = unknown.map((name) => ({ ...base, status: "invalid", reason: `Team "${name}" not in Manage > Teams` }));
     for (const team of found) {
-      const entry = { ...base, teamId: team.id, teamName: displayTeamName(team.name), note };
+      const entry = { ...base, teamId: team.id, teamName: displayTeamName(team.name) };
       const key = existingKey(team.id, source.notionId);
       if (onlyTeamId && team.id !== onlyTeamId) entries.push({ ...entry, status: "invalid", reason: "Belongs to another team" });
       else if (seen.has(key)) entries.push({ ...entry, status: "invalid", reason: "Duplicate Notion ID in this file" });

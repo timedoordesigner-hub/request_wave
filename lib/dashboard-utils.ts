@@ -20,6 +20,7 @@ export function filterRequests(
       (!filters.year || requestMonth.startsWith(`${filters.year}-`)) &&
       (!filters.team || request.teamId === filters.team) &&
       (!filters.category || request.categoryId === filters.category) &&
+      (!filters.branch || request.branchIds.includes(filters.branch)) &&
       (!filters.status || request.status === filters.status)
     );
   });
@@ -125,6 +126,26 @@ export function getMonthlyCategoryRequests(
     count: isFutureMonth(parseISODate(`${month.key}-01`))
       ? null
       : countForCategoryMonth(requests, month, categoryId),
+  }));
+}
+
+function countForBranchMonth(requests: Request[], month: MonthPoint, branchId: string): number {
+  return getTotalOutputs(
+    requests.filter(
+      (request) =>
+        request.branchIds.includes(branchId) &&
+        monthKey(parseISODate(request.requestDate)) === month.key,
+    ),
+  );
+}
+
+/** Outputs of requests naming this branch. A request with several branches counts once for each. */
+export function getMonthlyBranchRequests(requests: Request[], branchId: string, months: MonthPoint[]) {
+  return months.map((month) => ({
+    ...month,
+    count: isFutureMonth(parseISODate(`${month.key}-01`))
+      ? null
+      : countForBranchMonth(requests, month, branchId),
   }));
 }
 

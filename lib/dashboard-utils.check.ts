@@ -1,6 +1,7 @@
 /** Run with: npx tsx lib/dashboard-utils.check.ts */
 import assert from "node:assert/strict";
 import {
+  filterRequests,
   getHeatLevel,
   getMonthlyCategoryRequests,
   getMonthlyTeamRequests,
@@ -11,6 +12,7 @@ import {
   getTotalOutputs,
   getTotalRequests,
   getMonthRange,
+  getMonthlyBranchRequests,
 } from "./dashboard-utils";
 import { monthKey, today } from "./date-utils";
 import type { Request } from "@/types/request";
@@ -32,6 +34,8 @@ const request: Request = {
   title: "Five outputs",
   teamId: "team-1",
   categoryId: "category-1",
+  branchIds: [],
+  picIds: [],
   requesterId: "user-1",
   requestDate: `${currentMonth}-10`,
   deadline: `${currentMonth}-20`,
@@ -74,5 +78,19 @@ assert.equal(getMonthRange(2025).length, 7, "2025 range covers June-December onl
 assert.equal(getMonthRange(2025)[0]?.key, "2025-06", "2025 range starts in June");
 assert.equal(getMonthRange(2026).length, 12, "2026 range covers the full year");
 assert.equal(getMonthRange(2026)[0]?.key, "2026-01", "future years start in January");
+
+// Branch totals: one request with two branches counts its outputs for each branch.
+const branchMonths = getMonthRange(2025);
+const branchRequests = [
+  { ...historicalRequest, id: "b-1", branchIds: ["bali", "jakarta"], outputCount: 4 },
+  { ...historicalRequest, id: "b-2", branchIds: ["bali"], outputCount: 1 },
+  { ...historicalRequest, id: "b-3", branchIds: [], outputCount: 9 },
+];
+const julyOf = (id: string) => getMonthlyBranchRequests(branchRequests, id, branchMonths).find((month) => month.key === "2025-07")?.count;
+assert.equal(julyOf("bali"), 5, "branch sums its own requests");
+assert.equal(julyOf("jakarta"), 4, "shared request counts for each branch");
+assert.equal(julyOf("nowhere"), 0, "unused branch is 0");
+assert.equal(filterRequests(branchRequests, { year: "", team: "", category: "", branch: "jakarta", status: "" }).length, 1, "branch filter");
+assert.equal(filterRequests(branchRequests, { year: "", team: "", category: "", branch: "", status: "" }).length, 3, "no branch filter keeps all, including requests without branches");
 
 console.log("dashboard-utils: OK");

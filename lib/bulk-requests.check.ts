@@ -3,7 +3,7 @@
  *   npx tsx lib/bulk-requests.check.ts
  */
 import assert from "node:assert/strict";
-import { dateForMonth, maxBulkRows, monthDateRange, parseBulkRows } from "./bulk-requests";
+import { dateForMonth, maxBulkRows, monthDateRange, parseBulkRows, parsePicIds } from "./bulk-requests";
 
 const now = new Date(2026, 8, 21); // 2026-09-21
 
@@ -26,8 +26,8 @@ assert.throws(() => monthDateRange("2026-9"), /Invalid month/, "unpadded range m
 assert.deepEqual(
   parseBulkRows([" A ", "", "B"], [" n1 ", "", "n2"], [" 2 ", "", "1"]),
   [
-    { title: "A", notionId: "n1", outputCount: 2 },
-    { title: "B", notionId: "n2", outputCount: 1 },
+    { title: "A", notionId: "n1", outputCount: 2, picIds: [] },
+    { title: "B", notionId: "n2", outputCount: 1, picIds: [] },
   ],
   "trims values, drops fully blank rows, parses outputs",
 );
@@ -78,5 +78,12 @@ assert.throws(
   /Outputs must be a positive whole number on row 1/,
   "non-numeric rejected",
 );
+
+// PICs per row
+assert.deepEqual(parsePicIds('["a","b","a"]'), ["a", "b"], "duplicates dropped");
+assert.deepEqual(parsePicIds("nope"), [], "bad JSON means no PICs");
+assert.deepEqual(parsePicIds('{"a":1}'), [], "non-array means no PICs");
+assert.deepEqual(parsePicIds('[1,"x",""]'), ["x"], "only non-empty strings");
+assert.deepEqual(parseBulkRows(["A"], ["n1"], ["1"], ['["p1"]'])[0].picIds, ["p1"]);
 
 console.log("bulk-requests: OK");

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import Image from "next/image";
 import { useEffect } from "react";
-import { ExternalLink, Globe2, ListChecks, PanelsTopLeft, Settings2, Users, X } from "lucide-react";
+import { CalendarDays, ExternalLink, Globe2, ListChecks, PanelsTopLeft, Settings2, Users, X } from "lucide-react";
 import cobee from "@/cobee/Cobee 02.png";
 import timedoorLogo from "@/timedoor-academy-2022-black-green.png";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import type { User } from "@/types/user";
 
 const navigation = [
   { href: "/dashboard", label: "Dashboard", icon: PanelsTopLeft },
+  { href: "/recap-yearly", label: "Recap Yearly", icon: CalendarDays },
   { href: "/teams", label: "Teams", icon: Users },
   { href: "/requests", label: "Requests", icon: ListChecks },
 ];
@@ -43,7 +44,7 @@ export default function NavigationDrawer({
     <>
       <div
         className={cn(
-          "fixed inset-0 z-40 bg-[#2e263d]/35 transition-opacity lg:hidden",
+          "fixed inset-0 z-40 bg-black/40 transition-opacity lg:hidden",
           open ? "opacity-100" : "pointer-events-none opacity-0",
         )}
         onClick={onClose}
@@ -51,7 +52,7 @@ export default function NavigationDrawer({
       />
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-64 -translate-x-full flex-col border-r border-sidebar-border bg-sidebar px-5 py-6 shadow-xl shadow-[#2e263d]/[0.12] transition-transform duration-200 lg:translate-x-0",
+          "fixed inset-y-0 left-0 z-50 flex w-64 -translate-x-full flex-col border-r border-sidebar-border bg-sidebar px-5 py-6 shadow-xl shadow-black/[0.04] transition-transform duration-200 lg:translate-x-0",
           open && "translate-x-0",
         )}
         aria-label="Main navigation"
@@ -73,19 +74,19 @@ export default function NavigationDrawer({
         <nav className="mt-3 space-y-1" aria-label="Workspace navigation">
           {items.map(({ href, label, icon: Icon }, index) => {
             const active = pathname === href || pathname.startsWith(`${href}/`);
-            const iconColor = ["text-[#16b1ff]", "text-[#ffb400]", "text-primary", "text-[#8a8d93]"][index] ?? "text-primary";
+            const iconTone = ["bg-[#2563eb]/12 text-[#1d4ed8] dark:text-[#93c5fd]", "bg-[#16a34a]/12 text-[#15803d] dark:text-[#86efac]", "bg-[#f59e0b]/15 text-[#b45309] dark:text-[#fcd34d]", "bg-[#16a34a]/12 text-[#15803d] dark:text-[#86efac]", "bg-slate-500/12 text-slate-600 dark:text-slate-300"][index] ?? "bg-slate-500/12 text-slate-600";
             return (
               <Link
                 key={href}
                 href={href}
                 onClick={onClose}
                 className={cn(
-                  "group relative flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                  active && "bg-sidebar-accent text-sidebar-accent-foreground shadow-sm",
+                  "group relative flex items-center gap-3 rounded-xl px-2.5 py-2 text-sm font-medium text-sidebar-foreground/70 transition-colors hover:bg-muted hover:text-foreground",
+                  active && "bg-sidebar-accent font-semibold text-sidebar-accent-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                 )}
               >
-                {active && <span className={cn("absolute left-0 h-6 w-1 rounded-full", href === "/requests" ? "bg-primary" : "bg-primary")} aria-hidden="true" />}
-                <Icon className={cn("size-4 transition-colors", active ? "text-primary" : iconColor)} />
+                {active && <span className="absolute -left-5 h-6 w-1 rounded-r-full bg-[#16a34a]" aria-hidden="true" />}
+                <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-lg transition-colors", active ? "bg-[#16a34a] text-white" : iconTone)}><Icon className="size-4" aria-hidden="true" /></span>
                 {label}
               </Link>
             );
@@ -99,7 +100,7 @@ export default function NavigationDrawer({
             rel="noreferrer"
             className="group flex min-w-0 flex-1 items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
           >
-            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-[#16b1ff]/15 text-[#0a6ea3] dark:text-[#7fd4ff]">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-[#2563eb]/15 text-[#1d4ed8] dark:text-[#93c5fd]">
               <Globe2 className="size-4" aria-hidden="true" />
             </span>
             <span className="truncate">Design Library</span>
