@@ -2,6 +2,11 @@
 
 import type { Request } from "@/types/request";
 import type { Team } from "@/types/team";
+import { useState } from "react";
+import BranchPicker from "@/components/requests/branch-picker";
+import PicPicker from "@/components/requests/pic-picker";
+import type { Pic } from "@/types/pic";
+import type { Branch } from "@/types/branch";
 import type { Category } from "@/types/category";
 import { updateRequest } from "@/app/actions";
 
@@ -15,8 +20,9 @@ function SelectField({ label, name, defaultValue, children }: { label: string; n
   return <label className="block text-[13px] font-medium">{label}<select name={name} required defaultValue={defaultValue} className={inputClass}>{children}</select></label>;
 }
 
-export default function RequestForm({ request, teams, categories, returnTo = "/requests" }: { request: Request; teams: Team[]; categories: Category[]; returnTo?: string }) {
-  return <form action={updateRequest} className="space-y-7 rounded-2xl border border-border bg-card p-5 sm:p-6">
+export default function RequestForm({ request, teams, categories, branches = [], pics = [], returnTo = "/requests" }: { request: Request; teams: Team[]; categories: Category[]; branches?: Branch[]; pics?: Pic[]; returnTo?: string }) {
+  const [picIds, setPicIds] = useState(request.picIds);
+  return <form action={updateRequest} className="space-y-7 surface-panel p-5 sm:p-6">
     <input type="hidden" name="id" value={request.id} />
     <input type="hidden" name="returnTo" value={returnTo} />
     <section>
@@ -29,6 +35,11 @@ export default function RequestForm({ request, teams, categories, returnTo = "/r
         <SelectField label="Work Area" name="categoryId" defaultValue={request.categoryId}><option value="">Choose a work area</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</SelectField>
       </div>
     </section>
-    <button type="submit" className="h-10 cursor-pointer rounded-full bg-primary px-5 text-[15px] font-medium text-primary-foreground transition-colors hover:bg-[#108513]">Save changes</button>
+    {branches.length > 0 && <BranchPicker branches={branches} selected={request.branchIds} />}
+    {(pics.length > 0 || picIds.length > 0) && <>
+      <PicPicker pics={pics} value={picIds} onChange={setPicIds} />
+      {picIds.map((id) => <input key={id} type="hidden" name="picId" value={id} />)}
+    </>}
+    <button type="submit" className="h-10 cursor-pointer rounded-full bg-primary px-5 text-[15px] font-medium text-primary-foreground transition-colors hover:bg-[#15803d]">Save changes</button>
   </form>;
 }

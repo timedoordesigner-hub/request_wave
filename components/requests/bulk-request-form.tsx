@@ -3,6 +3,10 @@
 import { useActionState, useState } from "react";
 import { createRequests } from "@/app/actions";
 import { today } from "@/lib/date-utils";
+import BranchPicker from "@/components/requests/branch-picker";
+import PicPicker from "@/components/requests/pic-picker";
+import type { Pic } from "@/types/pic";
+import type { Branch } from "@/types/branch";
 import type { Category } from "@/types/category";
 import type { Team } from "@/types/team";
 
@@ -16,18 +20,22 @@ const monthNames = [
   "July", "August", "September", "October", "November", "December",
 ];
 
-type Row = { title: string; notionId: string; outputCount: string };
+type Row = { title: string; notionId: string; outputCount: string; picIds: string[] };
 
-const emptyRow: Row = { title: "", notionId: "", outputCount: "1" };
+const emptyRow: Row = { title: "", notionId: "", outputCount: "1", picIds: [] };
 
 export default function BulkRequestForm({
   teams,
   categories,
+  branches = [],
+  pics = [],
   fixedTeam,
   returnTo = "/requests",
 }: {
   teams: Team[];
   categories: Category[];
+  branches?: Branch[];
+  pics?: Pic[];
   fixedTeam?: Team;
   returnTo?: string;
 }) {
@@ -40,7 +48,7 @@ export default function BulkRequestForm({
   );
   const years = [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map(String);
 
-  function updateRow(index: number, key: keyof Row, value: string) {
+  function updateRow<K extends keyof Row>(index: number, key: K, value: Row[K]) {
     setRows((current) =>
       current.map((row, position) =>
         position === index ? { ...row, [key]: value } : row,
@@ -53,7 +61,7 @@ export default function BulkRequestForm({
   return (
     <form
       action={action}
-      className="space-y-7 rounded-2xl border border-border bg-card p-5 sm:p-6"
+      className="space-y-7 surface-panel p-5 sm:p-6"
     >
       <input type="hidden" name="returnTo" value={returnTo} />
       <div className="grid gap-4 sm:grid-cols-1">
@@ -123,6 +131,7 @@ export default function BulkRequestForm({
             ))}
           </select>
         </label>
+        {branches.length > 0 && <BranchPicker branches={branches} />}
       </div>
 
       <div className="space-y-2 border-t border-border/80 pt-5">
@@ -138,6 +147,7 @@ export default function BulkRequestForm({
             key={index}
             className="grid gap-2 sm:grid-cols-[2rem_minmax(0,1fr)_14rem_7rem_5rem] sm:items-center"
           >
+            <input type="hidden" name="picIds" value={JSON.stringify(row.picIds)} />
             <span className="text-sm text-muted-foreground">{index + 1}</span>
             <input
               name="title"
@@ -182,12 +192,17 @@ export default function BulkRequestForm({
             >
               Remove
             </button>
+            {pics.length > 0 && (
+              <div className="sm:col-span-3 sm:col-start-2">
+                <PicPicker label="" compact pics={pics} value={row.picIds} onChange={(ids) => updateRow(index, "picIds", ids)} />
+              </div>
+            )}
           </div>
         ))}
         <button
           type="button"
           onClick={() => setRows((current) => [...current, emptyRow])}
-          className="h-9 cursor-pointer rounded-full border border-border px-4 text-[13px] font-medium transition-colors hover:border-primary hover:bg-primary/10 hover:text-[#126915] dark:hover:text-[#b8fab8]"
+          className="h-9 cursor-pointer rounded-full border border-border px-4 text-[13px] font-medium transition-colors hover:border-primary hover:bg-primary/10 hover:text-[#15803d] dark:hover:text-[#b8fab8]"
         >
           + Add row
         </button>
@@ -202,7 +217,7 @@ export default function BulkRequestForm({
       <button
         type="submit"
         disabled={pending}
-        className="h-10 cursor-pointer rounded-full bg-primary px-5 text-[15px] font-medium text-primary-foreground transition-colors hover:bg-[#108513] disabled:cursor-not-allowed disabled:opacity-60"
+        className="h-10 cursor-pointer rounded-full bg-primary px-5 text-[15px] font-medium text-primary-foreground transition-colors hover:bg-[#15803d] disabled:cursor-not-allowed disabled:opacity-60"
       >
         {pending
           ? "Adding…"

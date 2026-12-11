@@ -49,6 +49,7 @@ function parsePassword(password: string, required: boolean) {
 
 function revalidateManagement() {
   revalidatePath("/manage");
+  revalidatePath("/recap-yearly");
   revalidatePath("/requests");
   revalidatePath("/dashboard");
   revalidatePath("/teams");
@@ -92,6 +93,26 @@ function teamShortName(name: string): string {
 function teamError(error: { code?: string; message: string }): Error {
   return error.code === "23505"
     ? new Error("A team with this name already exists")
+    : new Error(error.message);
+}
+
+function branchFields(formData: FormData) {
+  const name = value(formData, "name").replace(/s+/g, " ");
+  const region = value(formData, "region").replace(/s+/g, " ");
+  if (!name) throw new Error("Branch name is required");
+  if (name.length > 80) throw new Error("Branch name must be 80 characters or fewer");
+  if (region.length > 60) throw new Error("Region must be 60 characters or fewer");
+  return { name, region };
+}
+
+function branchId(name: string, region: string): string {
+  const slug = `${region} ${name}`.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "branch";
+  return `${slug}-${crypto.randomUUID().slice(0, 8)}`;
+}
+
+function branchError(error: { code?: string; message: string }): Error {
+  return error.code === "23505"
+    ? new Error("This branch already exists in that region")
     : new Error(error.message);
 }
 
@@ -256,6 +277,42 @@ export async function deleteTeam(formData: FormData) {
   if (requestError) throw new Error(requestError.message);
   if (count) throw new Error("This team is referenced by existing requests");
   const { error } = await supabase.from("teams").delete().eq("id", id);
+  if (error) throw new Error(error.message);
+  revalidateManagement();
+}
+
+export async function createBranch(formData: FormData) {
+  await requireRole("PM");
+  const { name, region } = branchFields(formData);
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase.from("branches").insert({ id: branchId(name, region), name, region });
+  if (error) throw branchError(error);
+  revalidateManagement();
+}
+
+export async function updateBranch(formData: FormData) {
+  await requireRole("PM");
+  const id = value(formData, "id");
+  if (!id) throw new Error("Branch ID is required");
+  const { name, region } = branchFields(formData);
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase.from("branches").update({ name, region }).eq("id", id);
+  if (error) throw branchError(error);
+  revalidateManagement();
+}
+
+export async function deleteBranch(formData: FormData) {
+  await requireRole("PM");
+  const id = value(formData, "id");
+  if (!id) throw new Error("Branch ID is required");
+  const supabase = await createSupabaseServerClient();
+  const { count, error: usedError } = await supabase
+    .from("request_branches")
+    .select("request_id", { count: "exact", head: true })
+    .eq("branch_id", id);
+  if (usedError) throw new Error(usedError.message);
+  if (count) throw new Error(`This branch is used by ${count} request${count === 1 ? "" : "s"}. Remove it from those requests first.`);
+  const { error } = await supabase.from("branches").delete().eq("id", id);
   if (error) throw new Error(error.message);
   revalidateManagement();
 }

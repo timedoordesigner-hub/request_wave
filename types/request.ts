@@ -19,6 +19,10 @@ export type Request = {
   title: string;
   teamId: string;
   categoryId: string;
+  /** Branches named by this request (many-to-many); empty when none. */
+  branchIds: string[];
+  /** PICs (the people who asked) for this request, by Notion ID match; empty when none. */
+  picIds: string[];
   requesterId: string;
   designerId?: string;
   requestDate: string;

@@ -1,5 +1,5 @@
 import RequestsClient from "@/components/requests/requests-client";
-import { getCategories, getRequests, getTeams } from "@/lib/data";
+import { getBranches, getCategories, getRequests, getTeams } from "@/lib/data";
 import { getCurrentUser } from "@/lib/permissions";
 import type { DashboardFilters } from "@/types/dashboard";
 
@@ -13,16 +13,18 @@ export default async function RequestsPage({
   searchParams,
 }: PageProps<"/requests">) {
   const params: RawSearchParams = await searchParams;
-  const [requests, loadedCategories, teams, user] = await Promise.all([
+  const [requests, loadedCategories, teams, branches, user] = await Promise.all([
     getRequests(),
     getCategories(),
     getTeams(),
+    getBranches(),
     getCurrentUser(),
   ]);
   const filters: DashboardFilters = {
     year: first(params.year),
     team: first(params.team),
     category: first(params.category),
+    branch: first(params.branch),
     status: "",
   };
   return (
@@ -33,6 +35,7 @@ export default async function RequestsPage({
       requests={requests}
       categories={loadedCategories}
       teams={teams}
+      branches={branches}
       canCreate={user?.role === "PM"}
     />
   );

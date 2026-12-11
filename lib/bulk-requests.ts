@@ -2,7 +2,16 @@ import { parseISODate, today } from "@/lib/date-utils";
 
 export const maxBulkRows = 50;
 
-export type BulkRow = { title: string; notionId: string; outputCount: number };
+export type BulkRow = { title: string; notionId: string; outputCount: number; picIds: string[] };
+
+/** One row's PIC ids as sent by the form: a JSON array of strings. Anything else means "no PICs". */
+export function parsePicIds(raw: string | undefined): string[] {
+  try {
+    const value: unknown = JSON.parse(raw || "[]");
+    if (!Array.isArray(value)) return [];
+    return [...new Set(value.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 80))].slice(0, 20);
+  } catch { return []; }
+}
 
 function parseOutputCount(value: string, rowNumber: number): number {
   const outputCount = Number(value.trim());
@@ -52,12 +61,14 @@ export function parseBulkRows(
   titles: string[],
   notionIds: string[],
   outputCounts: string[],
+  picIds: string[] = [],
 ): BulkRow[] {
   const rows = titles
     .map((title, index) => ({
       title: title.trim(),
       notionId: (notionIds[index] ?? "").trim(),
       outputCount: (outputCounts[index] ?? "").trim(),
+      picIds: parsePicIds(picIds[index]),
       number: index + 1,
     }))
     .filter((row) => row.title || row.notionId);
@@ -72,9 +83,10 @@ export function parseBulkRows(
       throw new Error(`Notion ID is required on row ${row.number}`);
     }
   }
-  return rows.map(({ title, notionId, outputCount, number }) => ({
+  return rows.map(({ title, notionId, outputCount, picIds: rowPics, number }) => ({
     title,
     notionId,
     outputCount: parseOutputCount(outputCount, number),
+    picIds: rowPics,
   }));
 }

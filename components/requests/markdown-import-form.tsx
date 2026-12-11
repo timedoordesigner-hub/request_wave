@@ -4,6 +4,7 @@ import { useActionState, useState, useTransition } from "react";
 import { importMarkdownRequests, previewMarkdownImport, replaceMarkdownMonth } from "@/app/actions";
 import { today } from "@/lib/date-utils";
 import type { MarkdownImportRow, MarkdownImportSummary } from "@/lib/markdown-import";
+import type { Team } from "@/types/team";
 
 const selectClass =
   "mt-1.5 h-10 w-full rounded-xl border border-input bg-background px-3 text-[13px] outline-none transition-colors focus:border-ring focus:ring-2 focus:ring-ring/20";
@@ -19,9 +20,11 @@ type Preview = { rows: MarkdownImportRow[]; summary: MarkdownImportSummary };
 // onlyTeamId (team page): rows for other teams are shown as invalid and skipped.
 export default function MarkdownImportForm({
   onlyTeamId,
+  availableTeams,
   returnTo = "/requests",
 }: {
   onlyTeamId?: string;
+  availableTeams: Team[];
   returnTo?: string;
 }) {
   const [state, action, pending] = useActionState(importMarkdownRequests, null);
@@ -32,12 +35,13 @@ export default function MarkdownImportForm({
   const [year, setYear] = useState(String(now.getFullYear()));
   const [month, setMonth] = useState(String(now.getMonth() + 1).padStart(2, "0"));
   const [markdown, setMarkdown] = useState("");
+  const [teamOverrides, setTeamOverrides] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checking, startChecking] = useTransition();
   const years = [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map(String);
 
-  function runPreview(nextMarkdown: string, nextYear: string, nextMonth: string) {
+  function runPreview(nextMarkdown: string, nextYear: string, nextMonth: string, overrides = teamOverrides) {
     setPreview(null);
     setError(null);
     if (!nextMarkdown) return;
@@ -45,6 +49,7 @@ export default function MarkdownImportForm({
     formData.set("markdown", nextMarkdown);
     formData.set("year", nextYear);
     formData.set("month", nextMonth);
+    formData.set("teamOverrides", JSON.stringify(overrides));
     if (onlyTeamId) formData.set("onlyTeamId", onlyTeamId);
     startChecking(async () => {
       const result = await previewMarkdownImport(formData);
@@ -58,11 +63,12 @@ export default function MarkdownImportForm({
     if (!file) return;
     const text = await file.text();
     setMarkdown(text);
-    runPreview(text, year, month);
+    setTeamOverrides({});
+    runPreview(text, year, month, {});
   }
 
   const summary = preview?.summary;
-  const teams = summary ? Object.entries(summary.byTeam).sort(([a], [b]) => a.localeCompare(b)) : [];
+  const teamSummary = summary ? Object.entries(summary.byTeam).sort(([a], [b]) => a.localeCompare(b)) : [];
   const selectedMonthLabel = `${monthNames[Number(month) - 1]} ${year}`;
 
   function confirmReplace(event: React.FormEvent<HTMLFormElement>) {
@@ -70,7 +76,7 @@ export default function MarkdownImportForm({
   }
 
   return (
-    <div className="space-y-6 rounded-2xl border border-border bg-card p-5 sm:p-6">
+    <div className="space-y-6 surface-panel p-5 sm:p-6">
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block text-sm font-medium">
           Month
@@ -115,7 +121,7 @@ export default function MarkdownImportForm({
           className="mt-1.5 block w-full cursor-pointer text-[13px] file:mr-3 file:h-10 file:cursor-pointer file:rounded-full file:border file:border-border file:bg-background file:px-4 file:text-[13px] file:font-medium hover:file:border-primary"
         />
         <span className="mt-1 block text-xs font-normal text-muted-foreground">
-          Format: ID | Task | Location | Work Area | Output. Deadline is optional and ignored; every row uses the selected month. Team comes from Location, category from Work Area.
+          Format: ID | Task | Location | Work Area | Output | PIC. Kolom PIC opsional (beberapa PIC dipisah ; atau ,). Jika diisi, PIC task itu diganti; jika kosong atau &quot;-&quot;, PIC yang tersimpan tidak diubah. Team dan Branch dibaca dari Location, category dari Work Area. Deadline diabaikan; semua baris memakai bulan terpilih.
           {onlyTeamId && " Only this team's rows are imported."}
         </span>
       </label>
@@ -129,17 +135,19 @@ export default function MarkdownImportForm({
             <span><b>{summary.newRows}</b> new ({summary.newOutputs} outputs)</span>
             <span className="text-muted-foreground"><b>{summary.updateRows}</b> update ({summary.updateOutputs} outputs)</span>
             <span className={summary.invalidRows ? "text-destructive" : "text-muted-foreground"}><b>{summary.invalidRows}</b> invalid (skipped)</span>
-            {teams.map(([name, value]) => (
+            {teamSummary.map(([name, value]) => (
               <span key={name} className="text-muted-foreground">{name}: {value.rows} rows / {value.outputs} outputs</span>
             ))}
           </div>
           <div className="max-h-72 overflow-auto rounded-xl border border-border">
-            <table className="w-full min-w-[720px] text-[13px]">
+            <table className="w-full min-w-[820px] text-[13px]">
               <thead>
                 <tr className="border-b border-border bg-muted/60 text-left text-xs text-muted-foreground">
                   <th className="px-3 py-2 font-medium">ID</th>
                   <th className="px-3 py-2 font-medium">Title</th>
                   <th className="px-3 py-2 font-medium">Team</th>
+                  <th className="px-3 py-2 font-medium">Branch</th>
+                  <th className="px-3 py-2 font-medium">PIC</th>
                   <th className="px-3 py-2 font-medium">Work Area</th>
                   <th className="px-3 py-2 text-right font-medium">Output</th>
                   <th className="px-3 py-2 font-medium">Status</th>
@@ -148,9 +156,28 @@ export default function MarkdownImportForm({
               <tbody>
                 {preview.rows.map((row, index) => (
                   <tr key={`${row.notionId}-${row.teamId}-${index}`} className="border-b border-border last:border-0">
-                    <td className="whitespace-nowrap px-3 py-2 font-mono text-xs">{row.notionId || "—"}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-xs tabular-nums">{row.notionId || "—"}</td>
                     <td className="px-3 py-2">{row.title}</td>
-                    <td className="px-3 py-2 text-muted-foreground">{row.teamName ?? "—"}</td>
+                    <td className="px-3 py-2 text-muted-foreground">{row.needsTeam ? (
+                      <select
+                        aria-label={`Pilih team untuk ${row.notionId}`}
+                        value={teamOverrides[row.notionId] ?? ""}
+                        onChange={(event) => {
+                          const next = { ...teamOverrides, [row.notionId]: event.target.value };
+                          setTeamOverrides(next);
+                          runPreview(markdown, year, month, next);
+                        }}
+                        className="h-9 max-w-44 rounded-lg border border-input bg-background px-2 text-xs text-foreground"
+                      >
+                        <option value="">Pilih team</option>
+                        {availableTeams.filter((team) => !onlyTeamId || team.id === onlyTeamId).map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+                      </select>
+                    ) : row.teamName ?? "—"}</td>
+                    <td className="px-3 py-2 text-muted-foreground">{row.branchNames.join(", ") || "—"}</td>
+                    <td className="px-3 py-2 text-muted-foreground">
+                      {row.picSet ? row.picNames.join(", ") : "—"}
+                      {row.newPics.length > 0 && <span className="block text-xs text-[#15803d] dark:text-[#b8fab8]">baru: {row.newPics.map((pic) => pic.name).join(", ")}</span>}
+                    </td>
                     <td className="px-3 py-2 text-muted-foreground">{row.categoryName ?? row.workArea}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{row.outputCount ?? "—"}</td>
                     <td className={`px-3 py-2 ${row.status === "invalid" ? "text-destructive" : row.status === "update" ? "text-muted-foreground" : ""}`}>
@@ -168,6 +195,7 @@ export default function MarkdownImportForm({
       <form action={replaceMonth ? replaceAction : action} onSubmit={replaceMonth ? confirmReplace : undefined} className="space-y-6">
         <input type="hidden" name="returnTo" value={returnTo} />
         <input type="hidden" name="markdown" value={markdown} />
+        <input type="hidden" name="teamOverrides" value={JSON.stringify(teamOverrides)} />
         <input type="hidden" name="year" value={year} />
         <input type="hidden" name="month" value={month} />
         {replaceMonth && <input type="hidden" name="confirmReplace" value="yes" />}
@@ -187,7 +215,7 @@ export default function MarkdownImportForm({
           <button
             type="submit"
             disabled={pending || replacing || checking || !summary || summary.newRows + summary.updateRows === 0 || (replaceMonth && !replaceConfirmed)}
-            className="h-10 cursor-pointer rounded-full bg-primary px-5 text-[15px] font-medium text-primary-foreground transition-colors hover:bg-[#108513] disabled:cursor-not-allowed disabled:opacity-60"
+            className="h-10 cursor-pointer rounded-full bg-primary px-5 text-[15px] font-medium text-primary-foreground transition-colors hover:bg-[#15803d] disabled:cursor-not-allowed disabled:opacity-60"
           >
             {replacing ? "Replacing…" : pending ? "Importing…" : replaceMonth ? `Replace with ${(summary?.newRows ?? 0) + (summary?.updateRows ?? 0)} requests` : `Import ${summary?.newRows ?? 0} new${summary?.updateRows ? ` + update ${summary.updateRows}` : ""}`}
           </button>

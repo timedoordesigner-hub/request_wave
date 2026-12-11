@@ -1,9 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
 import DashboardCard from "./dashboard-card";
-import { getPageItems } from "@/lib/pagination";
+import Pagination from "@/components/ui/pagination";
 import type { Category } from "@/types/category";
 import type { Request } from "@/types/request";
 import type { Team } from "@/types/team";
@@ -33,7 +32,6 @@ export default function RecentRequests({
       title="Recent Requests"
       subtitle="Latest completed requests in the selected view"
       help="Latest completed requests matching the selected filters."
-      className="border-t-4 border-t-[#16B1FF]"
     >
       {requests.length ? (
         <div className="overflow-x-auto">
@@ -59,9 +57,9 @@ export default function RecentRequests({
               {visibleRequests.map((request) => (
                 <tr
                   key={request.id}
-                  className="border-b border-border last:border-0 transition-colors hover:bg-[#FFB400]/[0.04]"
+                  className="border-b border-border/70 last:border-0 transition-colors hover:bg-[#16a34a]/[0.05]"
                 >
-                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs text-muted-foreground">
+                  <td className="whitespace-nowrap px-4 py-2.5 text-xs tabular-nums text-muted-foreground">
                     {request.notionId}
                   </td>
                   <td className="max-w-56 truncate px-3 py-2.5 font-medium">
@@ -86,52 +84,7 @@ export default function RecentRequests({
           </p>
         </div>
       )}
-      {totalPages > 1 && (
-        <nav
-          aria-label="Recent requests pagination"
-          className="mt-2 flex items-center justify-center gap-2"
-        >
-          <button
-            type="button"
-            aria-label="Previous page"
-            disabled={currentPage === 1}
-            onClick={() => setCurrentPage((page) => page - 1)}
-            className="flex size-8 items-center justify-center rounded-full text-muted-foreground hover:bg-muted disabled:invisible"
-          >
-            <ChevronLeft className="size-4" />
-          </button>
-          {getPageItems(totalPages, currentPage).map((item, index) =>
-            item === "ellipsis" ? (
-              <span key={`ellipsis-${index}`} aria-label="More pages" className="flex size-8 items-center justify-center text-xs text-muted-foreground">
-                …
-              </span>
-            ) : (
-              <button
-                key={item}
-                type="button"
-                aria-current={item === currentPage ? "page" : undefined}
-                onClick={() => setCurrentPage(item)}
-                className={
-                  item === currentPage
-                    ? "flex size-8 items-center justify-center rounded-full bg-primary text-xs font-medium text-primary-foreground"
-                    : "flex size-8 items-center justify-center rounded-full text-xs text-muted-foreground hover:bg-muted"
-                }
-              >
-                {item}
-              </button>
-            ),
-          )}
-          <button
-            type="button"
-            aria-label="Next page"
-            disabled={currentPage === totalPages}
-            onClick={() => setCurrentPage((page) => page + 1)}
-            className="flex size-8 items-center justify-center rounded-full text-muted-foreground hover:bg-muted disabled:invisible"
-          >
-            <ChevronRight className="size-4" />
-          </button>
-        </nav>
-      )}
+      <Pagination label="Recent requests pagination" totalPages={totalPages} currentPage={currentPage} onChange={setCurrentPage} className="mt-4" />
     </DashboardCard>
   );
 }

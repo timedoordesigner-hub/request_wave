@@ -5,8 +5,8 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { DashboardFilters } from "@/types/dashboard";
 import type { Team } from "@/types/team";
-
-const years = ["2025", "2026"];
+import type { Branch } from "@/types/branch";
+import BranchFilter from "@/components/requests/branch-filter";
 
 function Select({
   label,
@@ -53,20 +53,28 @@ export default function DashboardFilters({
   onChange,
   onReset,
   teams,
+  branches,
+  years,
+  defaultYear,
 }: {
   filters: DashboardFilters;
   onChange: (key: keyof DashboardFilters, value: string) => void;
   onReset: () => void;
   teams: Team[];
+  branches: Branch[];
+  /** Years that have data, newest first. */
+  years: string[];
+  defaultYear: string;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Select label="Year" value={filters.year} onChange={(value) => onChange("year", value)} emptyLabel="All years" options={years.map((year) => ({ value: year, label: year }))} />
       <Select label="Team" value={filters.team} onChange={(value) => onChange("team", value)} emptyLabel="All teams" options={teams.map((team) => ({ value: team.id, label: team.name }))} />
+      {branches.length > 0 && <BranchFilter branches={branches} value={filters.branch} onChange={(value) => onChange("branch", value)} />}
       <Button
         variant="ghost"
         size="sm"
-        className={cn(!filters.year && !filters.team && "text-muted-foreground/50")}
+        className={cn(filters.year === defaultYear && !filters.team && !filters.branch && "text-muted-foreground/50")}
         onClick={onReset}
       >
         <RotateCcw className="size-3.5" /> Reset

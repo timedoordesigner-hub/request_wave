@@ -62,7 +62,7 @@ export default function OutputBreakdownPopover({
       <Dialog.Trigger
         type="button"
         aria-label={`Show requests for ${rowLabel} in ${monthLabel}`}
-        className={`rounded-md px-2 py-1 tabular-nums outline-none transition-colors hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring/50 ${
+        className={`rounded-md px-2 py-1 tabular-nums outline-none transition-colors hover:bg-[#16a34a]/12 hover:text-[#15803d] dark:hover:text-[#b8fab8] focus-visible:ring-2 focus-visible:ring-ring/50 ${
           value === 0 ? "text-muted-foreground/40" : "font-semibold text-foreground"
         }`}
       >
@@ -73,7 +73,7 @@ export default function OutputBreakdownPopover({
         <Dialog.Popup className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-6xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-card text-foreground shadow-2xl outline-none transition-all duration-150 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0 sm:max-h-[min(88dvh,52rem)]">
           <div className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-4 py-4 sm:px-6">
             <div className="min-w-0">
-              <Dialog.Title className="truncate text-lg font-semibold">
+              <Dialog.Title className="truncate text-base font-semibold">
                 {rowLabel} · {monthLabel}
               </Dialog.Title>
               <Dialog.Description className="mt-1 text-sm text-muted-foreground">

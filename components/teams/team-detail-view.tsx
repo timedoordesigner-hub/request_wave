@@ -7,16 +7,19 @@ import { ArrowLeft, Download, Trash2, X } from "lucide-react";
 import { deleteRequests } from "@/app/actions";
 import BulkRequestForm from "@/components/requests/bulk-request-form";
 import MarkdownImportForm from "@/components/requests/markdown-import-form";
+import PageHeader from "@/components/ui/page-header";
 import RequestActions from "@/components/requests/request-actions";
 import InfoTooltip from "@/components/ui/info-tooltip";
 import { getTotalOutputs } from "@/lib/dashboard-utils";
 import { today } from "@/lib/date-utils";
 import { compareNotionId } from "@/lib/notion-id";
+import { branchLabel, type Branch } from "@/types/branch";
+import type { Pic } from "@/types/pic";
 import type { Category } from "@/types/category";
 import type { Request } from "@/types/request";
 import type { Team } from "@/types/team";
 
-export default function TeamDetailView({ team, requests, categories, canManage = false }: { team: Team; requests: Request[]; categories: Category[]; canManage?: boolean }) {
+export default function TeamDetailView({ team, requests, categories, branches, pics = [], canManage = false }: { team: Team; requests: Request[]; categories: Category[]; branches: Branch[]; pics?: Pic[]; canManage?: boolean }) {
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const returnTo = `/teams/${team.id}`;
@@ -26,6 +29,7 @@ export default function TeamDetailView({ team, requests, categories, canManage =
   const years = Array.from(new Set([currentYear, ...teamAll.map((request) => Number(request.requestDate.slice(0, 4)))])).sort((a, b) => b - a);
   const teamRequests = teamAll.filter((request) => request.requestDate.startsWith(`${year}-`)).sort((a, b) => compareNotionId(a.notionId, b.notionId));
   const categoryById = new Map(categories.map((category) => [category.id, category.name]));
+  const branchNameById = new Map(branches.map((branch) => [branch.id, branchLabel(branch)]));
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const selectAllRef = useRef<HTMLInputElement>(null);
   const selectedRequests = teamRequests.filter((request) => selectedIds.has(request.id));
@@ -34,12 +38,6 @@ export default function TeamDetailView({ team, requests, categories, canManage =
   const totalOutputs = getTotalOutputs(teamRequests);
   const allSelected = teamRequests.length > 0 && selectedCount === teamRequests.length;
   const partiallySelected = selectedCount > 0 && !allSelected;
-  const teamRequestKey = teamRequests.map((request) => request.id).join("|");
-
-  useEffect(() => {
-    setSelectedIds((current) => new Set([...current].filter((id) => teamRequests.some((request) => request.id === id))));
-  }, [teamRequestKey]);
-
   useEffect(() => {
     if (selectAllRef.current) selectAllRef.current.indeterminate = partiallySelected;
   }, [partiallySelected]);
@@ -73,26 +71,19 @@ export default function TeamDetailView({ team, requests, categories, canManage =
   }
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-10">
+    <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6 lg:px-10">
       <Link href="/teams" className="inline-flex items-center gap-1.5 text-[13px] font-medium text-muted-foreground transition-colors hover:text-primary"><ArrowLeft className="size-4" />Back to teams</Link>
-      <div className="sticky top-[68px] z-20 -mx-4 mt-4 bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10">
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border py-4">
-        <div>
-          <h1 className="text-3xl font-medium tracking-tight">{team.name}</h1>
-          <p className="mt-2 text-[15px] text-muted-foreground">Completed requests assigned to this team.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="sr-only" htmlFor="team-year">Year</label>
-          <select id="team-year" value={year} onChange={(event) => setYear(Number(event.target.value))} className="h-10 rounded-full border border-input bg-background px-3 text-[13px] outline-none focus:border-ring focus:ring-2 focus:ring-ring/20">
-            {years.map((option) => <option key={option} value={option}>{option}</option>)}
-          </select>
-          <button type="button" onClick={downloadExcel} disabled={!teamRequests.length} className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border border-input bg-background px-4 text-[13px] font-medium transition-colors hover:border-primary hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50"><Download className="size-4" />Excel</button>
-          {canManage && <button type="button" onClick={() => setAdding(true)} className="h-10 cursor-pointer rounded-full bg-primary px-5 text-[15px] font-medium text-primary-foreground transition-colors hover:bg-[#108513]">New request</button>}
-        </div>
-      </header>
-      <div className="flex items-center justify-between gap-3 border-b border-border py-3 text-sm text-muted-foreground">
+      <PageHeader eyebrow="Team" title={team.name} description="Completed requests assigned to this team.">
+        <label className="sr-only" htmlFor="team-year">Year</label>
+        <select id="team-year" value={year} onChange={(event) => setYear(Number(event.target.value))} className="h-9 cursor-pointer rounded-full border border-input bg-background px-3.5 text-[13px] font-medium outline-none transition-colors hover:border-primary/50 focus:border-ring focus:ring-2 focus:ring-ring/20">
+          {years.map((option) => <option key={option} value={option}>{option}</option>)}
+        </select>
+        <button type="button" onClick={downloadExcel} disabled={!teamRequests.length} className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-input bg-background px-4 text-[13px] font-medium transition-colors hover:border-primary/50 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"><Download className="size-4" />Excel</button>
+        {canManage && <button type="button" onClick={() => setAdding(true)} className="h-9 cursor-pointer rounded-full bg-[#15803d] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#126915]">New request</button>}
+      </PageHeader>
+      <div className="surface-panel flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm text-muted-foreground">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <span>{selectedCount} selected{selectedCount > 0 && ` · ${selectedOutputs} outputs`}</span>
+          <span className="tabular-nums">{selectedCount} selected{selectedCount > 0 && ` · ${selectedOutputs} outputs`}</span>
           <span className="inline-flex items-center gap-1 font-medium text-foreground">Total outputs {year}: <span className="tabular-nums">{totalOutputs}</span><InfoTooltip label="Total outputs" text={`Total completed outputs for this team throughout ${year}.`} /></span>
           {canManage && selectedCount > 0 && (
             <form action={deleteRequests} onSubmit={confirmBulkDelete}>
@@ -104,14 +95,13 @@ export default function TeamDetailView({ team, requests, categories, canManage =
         </div>
         {teamRequests.length > 0 && <label className="inline-flex items-center gap-2 font-medium"><input ref={selectAllRef} type="checkbox" checked={allSelected} onChange={toggleAll} aria-label={allSelected ? "Deselect all requests" : "Select all requests"} className="size-4 accent-primary" />Select all</label>}
       </div>
-      </div>
       {canManage && (
         <Dialog.Root open={adding} onOpenChange={setAdding}>
           <Dialog.Portal>
             <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/40 transition-opacity duration-150 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
-            <Dialog.Popup className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-3xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-card text-foreground shadow-2xl outline-none transition-all duration-150 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
+            <Dialog.Popup className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-3xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden surface-panel text-foreground shadow-2xl outline-none transition-all duration-150 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0">
               <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-5 py-4 sm:px-6">
-                <Dialog.Title className="truncate text-lg font-semibold">New request · {team.name}</Dialog.Title>
+                <Dialog.Title className="truncate text-base font-semibold">New request · {team.name}</Dialog.Title>
                 <Dialog.Close aria-label="Close" className="cursor-pointer rounded-md p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"><X className="size-4" /></Dialog.Close>
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
@@ -123,28 +113,28 @@ export default function TeamDetailView({ team, requests, categories, canManage =
                   ))}
                 </div>
                 {importing ? (
-                  <MarkdownImportForm onlyTeamId={team.id} returnTo={returnTo} />
+                  <MarkdownImportForm onlyTeamId={team.id} availableTeams={[team]} returnTo={returnTo} />
                 ) : (
                   /* Keyed by list size so rows reset after a successful add. */
-                  <BulkRequestForm key={requests.length} teams={[team]} categories={categories} fixedTeam={team} returnTo={returnTo} />
+                  <BulkRequestForm key={requests.length} teams={[team]} categories={categories} branches={branches} pics={pics} fixedTeam={team} returnTo={returnTo} />
                 )}
               </div>
             </Dialog.Popup>
           </Dialog.Portal>
         </Dialog.Root>
       )}
-      <div className="mt-3 overflow-x-auto rounded-2xl border border-border bg-card">
-        <table className="w-full min-w-[860px] text-[13px]">
+      <div className="surface-panel overflow-x-auto">
+        <table className="w-full min-w-[960px] text-[13px]">
           <caption className="sr-only">Requests for {team.name}</caption>
-          <thead><tr className="border-b border-border bg-muted/60 text-left text-xs text-muted-foreground"><th className="w-12 px-4 py-3 font-medium"><span className="sr-only">Select</span></th><th className="px-4 py-3 font-medium">Notion ID</th><th className="px-4 py-3 font-medium">Request</th><th className="px-4 py-3 font-medium">Work Area</th><th className="px-4 py-3 text-right font-medium">Outputs</th>{canManage && <th className="px-4 py-3 text-right font-medium">Actions</th>}</tr></thead>
+          <thead><tr className="border-b border-border bg-muted/50 text-left text-xs text-muted-foreground"><th className="w-12 px-4 py-3 font-medium"><span className="sr-only">Select</span></th><th className="px-4 py-3 font-medium">Notion ID</th><th className="px-4 py-3 font-medium">Request</th><th className="px-4 py-3 font-medium">Branch</th><th className="px-4 py-3 font-medium">Work Area</th><th className="px-4 py-3 text-right font-medium">Outputs</th>{canManage && <th className="px-4 py-3 text-right font-medium">Actions</th>}</tr></thead>
           <tbody>
-            {teamRequests.map((request) => <tr key={request.id} className="border-b border-border last:border-0 hover:bg-primary/[0.03]">
+            {teamRequests.map((request) => <tr key={request.id} className="border-b border-border/70 transition-colors last:border-0 hover:bg-[#16a34a]/[0.05]">
               <td className="px-4 py-3"><input type="checkbox" checked={selectedIds.has(request.id)} onChange={() => toggleSelected(request.id)} aria-label={`Select ${request.title}`} className="size-4 accent-primary" /></td>
-              <td className="whitespace-nowrap px-4 py-3 font-mono text-xs">{request.notionId || "—"}</td>
-              <td className="px-4 py-3 font-medium">{request.title}</td><td className="px-4 py-3 text-muted-foreground">{categoryById.get(request.categoryId) ?? "—"}</td><td className="px-4 py-3 text-right font-semibold tabular-nums">{request.outputCount}</td>
+              <td className="whitespace-nowrap px-4 py-3 text-xs tabular-nums">{request.notionId || "—"}</td>
+              <td className="px-4 py-3 font-medium">{request.title}</td><td className="px-4 py-3 text-muted-foreground">{request.branchIds.map((id) => branchNameById.get(id)).filter(Boolean).join(", ") || "—"}</td><td className="px-4 py-3 text-muted-foreground">{categoryById.get(request.categoryId) ?? "—"}</td><td className="px-4 py-3 text-right font-semibold tabular-nums">{request.outputCount}</td>
               {canManage && <td className="px-4 py-3"><div className="flex justify-end"><RequestActions requestId={request.id} title={request.title} returnTo={returnTo} /></div></td>}
             </tr>)}
-            {!teamRequests.length && <tr><td colSpan={canManage ? 6 : 5} className="px-4 py-12 text-center text-muted-foreground">No completed requests for this team in {year}.</td></tr>}
+            {!teamRequests.length && <tr><td colSpan={canManage ? 7 : 6} className="px-4 py-12 text-center text-muted-foreground">No completed requests for this team in {year}.</td></tr>}
           </tbody>
         </table>
       </div>

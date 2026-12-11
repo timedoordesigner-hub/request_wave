@@ -70,12 +70,13 @@ assert.equal(of("DESIGN-7")[0].status, "update", "existing team ID is updated, n
 assert.deepEqual(of("DESIGN-7")[0].existingIds, ["req-7"]);
 assert.equal(of("DESIGN-8")[0].date, "2025-08-31", "missing deadline still uses selected month");
 assert.match(of("DESIGN-9")[0].reason ?? "", /not in Manage > Teams/);
-assert.equal(of("DESIGN-10")[0].teamId, "expansion", "no team in location falls back to Expansion");
-assert.ok(of("DESIGN-10")[0].note, "fallback is flagged");
+assert.equal(of("DESIGN-10")[0].status, "invalid", "no team in location is held, not guessed");
+assert.match(of("DESIGN-10")[0].reason ?? "", /Pilih team/);
+assert.equal(of("DESIGN-10")[0].teamId, null);
 
 const summary = summarizeMarkdownRows(rows);
-assert.equal(summary.newRows, 7, "new rows");
-assert.equal(summary.newOutputs, 10, "new outputs");
+assert.equal(summary.newRows, 6, "new rows");
+assert.equal(summary.newOutputs, 9, "new outputs");
 assert.equal(summary.updateRows, 1);
 assert.deepEqual(summary.byTeam["Overseas"], { rows: 5, outputs: 7 });
 
@@ -147,5 +148,62 @@ assert.ok(Number.isNaN(parseTaskMarkdown("| ID | Task | Lokasi | Area | Output |
 const csv = parseTaskMarkdown(JSON.stringify("[2]{ID:string,Output Task:string,Project / Work Area:string,Task Title / Judul Task:string,Usage Location:string}\nDESIGN-70,2,Campaign,Design X,[Team] Overseas\nDESIGN-71,1,Campaign,\"Design, Y\",\"[Bali] Renon, [Team] Overseas\""));
 assert.equal(csv.length, 2);
 assert.deepEqual(csv[1], { notionId: "DESIGN-71", title: "Design, Y", usage: "[Bali] Renon, [Team] Overseas", workArea: "Campaign", outputCount: 1 });
+
+// Branches: found in Usage Location, linked to the row, never used to pick a team.
+const branches = [
+  { id: "bali-renon", name: "Renon", region: "Bali" },
+  { id: "bali-gatsu", name: "Gatsu", region: "Bali" },
+  { id: "sulut-gorontalo", name: "Gorontalo", region: "Sulawesi Utara" },
+];
+const withBranch = classifyMarkdownRows(parseTaskMarkdown([
+  "| DESIGN-70 | A | [Bali] Renon, [Bali] Gatsu, [Team] Expansion | Campaign | 2 |",
+  "| DESIGN-71 | B | [Sulawesi Utara] Gorontalo | Campaign | 1 |",
+  "| DESIGN-72 | C | [Bali] Nowhere, [Team] Expansion | Campaign | 1 |",
+].join("\n")), { month: "2025-08", teams, categories, branches, existing: new Map() });
+assert.deepEqual(withBranch[0].branchIds, ["bali-renon", "bali-gatsu"], "several branches kept in order");
+assert.equal(withBranch[0].status, "new");
+assert.equal(withBranch[1].status, "invalid", "branch only, no team: held until a team is chosen");
+assert.match(withBranch[1].reason ?? "", /Pilih team/);
+assert.deepEqual(withBranch[1].branchIds, ["sulut-gorontalo"], "branch is still recognised on a held row");
+assert.match(withBranch[2].reason ?? "", /belum ada di Manage > Branches/, "unknown branch is named, not silently dropped");
+
+// PIC column: read by header, any column order; names matched to saved PICs, unknown names become new PICs.
+const picsSaved = [{ id: "pic-mr-woyo", name: "Mr. Woyo" }, { id: "pic-kak-dio", name: "Kak. Dio" }];
+const picMd = [
+  "| ID | Task | Usage Location | Work Area | Output Task | PIC |",
+  "|---|---|---|---|---|---|",
+  "| DESIGN-80 | A | [Team] Expansion | Campaign | 1 | mr woyo |",
+  "| DESIGN-81 | B | [Team] Expansion | Campaign | 1 | Kak. Dio; Ms. New; ms new |",
+  "| DESIGN-82 | C | [Team] Expansion | Campaign | 1 | - |",
+  "| DESIGN-83 | D | [Team] Expansion | Campaign | 1 | Ms. New, Mr. Woyo |",
+  "| DESIGN-84 | E | [Team] Expansion | Campaign | 1 |  |",
+].join("\n");
+const picRows = classifyMarkdownRows(parseTaskMarkdown(picMd), { month: "2025-08", teams, categories, pics: picsSaved, existing: new Map() });
+assert.deepEqual(picRows.map((r) => r.status), ["new", "new", "new", "new", "new"]);
+assert.deepEqual(picRows[0].picIds, ["pic-mr-woyo"], "case/punctuation-insensitive match to a saved PIC");
+assert.deepEqual(picRows[0].newPics, []);
+assert.deepEqual(picRows[1].picIds, ["pic-kak-dio", "pic-ms-new"], "several PICs, duplicate spelling merged");
+assert.deepEqual(picRows[1].newPics, [{ id: "pic-ms-new", name: "Ms. New" }], "unknown PIC is created");
+assert.deepEqual(picRows[3].picIds, ["pic-ms-new", "pic-mr-woyo"], "comma also separates PICs; same new PIC reuses one id");
+assert.deepEqual(picRows[3].newPics, [{ id: "pic-ms-new", name: "Ms. New" }], "each row carries the PICs it needs, so it saves alone");
+assert.equal(picRows[2].picSet, false, "'-' means no PIC given: saved PICs stay untouched");
+assert.equal(picRows[4].picSet, false, "blank PIC cell leaves saved PICs untouched");
+assert.equal(picRows[0].picSet, true);
+
+// No PIC column at all: PICs are never touched.
+const noPic = classifyMarkdownRows(parseTaskMarkdown("| DESIGN-85 | A | [Team] Expansion | Campaign | 1 |"), { month: "2025-08", teams, categories, pics: picsSaved, existing: new Map() });
+assert.equal(noPic[0].picSet, false);
+assert.equal(parseTaskMarkdown("| DESIGN-85 | A | [Team] Expansion | Campaign | 1 |")[0].pic, undefined);
+
+// PIC column in a different position / CSV, plus an update row.
+const csvPic = parseTaskMarkdown("PIC,ID,Output Task,Task,Usage Location,Work Area\nKak. Dio,DESIGN-86,2,Design Z,[Team] Expansion,Campaign");
+assert.equal(csvPic[0].pic, "Kak. Dio");
+assert.equal(csvPic[0].notionId, "DESIGN-86");
+const upd = classifyMarkdownRows(csvPic, { month: "2025-08", teams, categories, pics: picsSaved, existing: new Map([[existingKey("expansion", "DESIGN-86"), ["r-86"]]]) });
+assert.equal(upd[0].status, "update");
+assert.deepEqual(upd[0].picIds, ["pic-kak-dio"]);
+
+// Headers that merely contain "pic" must not be taken for the PIC column.
+assert.equal(parseTaskMarkdown(["| ID | Task | Topic | Work Area | Output |", "|---|---|---|---|---|", "| DESIGN-87 | A | x | Campaign | 1 |"].join("\n"))[0].pic, undefined);
 
 console.log("markdown-import: OK");

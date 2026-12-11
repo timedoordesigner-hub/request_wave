@@ -3,7 +3,7 @@ import { getHeatLevel, type MonthPoint } from "@/lib/dashboard-utils";
 import type { Category } from "@/types/category";
 
 /** Green intensity scale. Index 0 is "no outputs" and stays transparent. */
-const heat = (level: number) => `rgb(16 175 19 / ${[0, 0.16, 0.3, 0.55, 0.88][level]})`;
+const heat = (level: number) => `rgb(22 163 74 / ${[0, 0.16, 0.3, 0.55, 0.88][level]})`;
 
 function Legend() {
   return (

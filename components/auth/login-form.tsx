@@ -8,7 +8,7 @@ import { signIn, signInAsViewer } from "@/app/auth-actions";
 const inputClass =
   "mt-1.5 h-11 w-full rounded-xl border border-input bg-background px-3 text-[15px] outline-none transition-colors focus:border-ring focus:ring-2 focus:ring-ring/20";
 const primaryButton =
-  "h-11 w-full cursor-pointer rounded-full bg-primary px-4 text-[15px] font-medium text-primary-foreground transition-colors hover:bg-[#108513] disabled:cursor-not-allowed disabled:opacity-60";
+  "h-11 w-full cursor-pointer rounded-full bg-primary px-4 text-[15px] font-medium text-primary-foreground transition-colors hover:bg-[#15803d] disabled:cursor-not-allowed disabled:opacity-60";
 
 export function LoginForm() {
   const router = useRouter();
