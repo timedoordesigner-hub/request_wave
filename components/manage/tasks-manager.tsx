@@ -107,7 +107,7 @@ export default function TasksManager({
       <section className="surface-panel overflow-hidden">
         <div className="flex flex-wrap items-center gap-3 border-b border-border px-5 py-4">
           <div className="min-w-0 flex-1">
-            <h2 className="text-lg font-semibold">Master Data &middot; Output Overview</h2>
+            <h2 className="text-lg font-semibold">Master Data</h2>
             <p className="text-xs text-muted-foreground">
               {filtered.length} of {requests.length} tasks · {hiddenCount} hidden. Deleting a task in the app only hides it here.
             </p>
