@@ -36,4 +36,6 @@ export type Request = {
   description?: string;
   figmaUrl?: string;
   driveUrl?: string;
+  /** True when hidden from the app views; the row still exists and is managed in Master data. */
+  hidden?: boolean;
 };

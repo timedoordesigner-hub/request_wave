@@ -1,7 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Building2, CalendarCheck, ChevronDown, Download, FileSpreadsheet, UserRound, Users, X } from "lucide-react";
+import { Building2, CalendarCheck, ChevronDown, Download, FileSpreadsheet, Sparkles, UserRound, Users, X } from "lucide-react";
 import InfoTooltip from "@/components/ui/info-tooltip";
 import { cn } from "@/lib/utils";
 import { barBg, chartText, chipTone, readoutPill } from "./chart-palette";
@@ -180,6 +181,13 @@ export default function RecapYearly({ years, recaps }: { years: string[]; recaps
             </select>
             <ChevronDown className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
           </label>
+          <Link
+            href={`/reveal?year=${year}`}
+            className="inline-flex h-9 items-center gap-2 rounded-full border border-input bg-background px-4 text-[13px] font-semibold text-foreground transition-colors hover:bg-muted active:scale-[0.98]"
+          >
+            <Sparkles className="size-4 text-[#16a34a]" aria-hidden="true" />
+            Reveal
+          </Link>
           <button
             type="button"
             onClick={exportCsv}

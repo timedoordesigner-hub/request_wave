@@ -200,6 +200,7 @@ function safeReturnPath(formData: FormData, fallback: string): string {
   if (!value) return fallback;
   if (value === "/requests" || value.startsWith("/requests?")) return value;
   if (value === "/dashboard" || value.startsWith("/dashboard?")) return value;
+  if (value === "/manage/tasks") return value;
   if (/^\/teams\/[A-Za-z0-9_-]+$/.test(value)) return value;
   return fallback;
 }
@@ -360,39 +361,68 @@ export async function updateRequest(formData: FormData) {
   redirect(returnTo);
 }
 
-export async function deleteRequests(formData: FormData) {
-  await requireRole("PM");
-  const returnTo = safeReturnPath(formData, "/requests");
-  const ids = [...new Set(formData.getAll("id").map((value) => String(value).trim()).filter(Boolean))];
-  if (!ids.length) throw new Error("No requests selected");
-  if (ids.length > 500) throw new Error("Too many requests selected");
-  // Requests deleted from a team page can only belong to that team.
-  const lockedTeam = teamIdFromReturnPath(returnTo);
+function revalidateRequestViews() {
+  revalidatePath("/dashboard");
+  revalidatePath("/requests");
+  revalidatePath("/teams");
+  revalidatePath("/recap-yearly");
+  revalidatePath("/manage/tasks");
+}
+
+// "Delete" in the app views only hides the request; the row stays in Master data (/manage/tasks).
+async function setRequestsHidden(ids: string[], hidden: boolean, lockedTeam?: string | null) {
   const supabase = await createSupabaseServerClient();
+  const hiddenAt = hidden ? new Date().toISOString() : null;
   // Chunked so the id list stays within URL length limits.
   for (let start = 0; start < ids.length; start += 100) {
-    let query = supabase.from("requests").delete().in("id", ids.slice(start, start + 100));
+    let query = supabase.from("requests").update({ hidden_at: hiddenAt }).in("id", ids.slice(start, start + 100));
     if (lockedTeam) query = query.eq("team_id", lockedTeam);
     const { error } = await query;
     if (error) throw new Error(error.message);
   }
-  revalidatePath("/dashboard");
-  revalidatePath("/requests");
-  revalidatePath("/teams");
+}
+
+function selectedIds(formData: FormData) {
+  const ids = [...new Set(formData.getAll("id").map((value) => String(value).trim()).filter(Boolean))];
+  if (!ids.length) throw new Error("No requests selected");
+  if (ids.length > 500) throw new Error("Too many requests selected");
+  return ids;
+}
+
+export async function deleteRequests(formData: FormData) {
+  await requireRole("PM");
+  const returnTo = safeReturnPath(formData, "/requests");
+  // Requests hidden from a team page can only belong to that team.
+  await setRequestsHidden(selectedIds(formData), true, teamIdFromReturnPath(returnTo));
+  revalidateRequestViews();
   redirect(returnTo);
 }
 
 export async function deleteRequest(formData: FormData) {
   await requireRole("PM");
-  const id = text(formData, "id");
   const returnTo = safeReturnPath(formData, "/requests");
-  const supabase = await createSupabaseServerClient();
-  const { error } = await supabase.from("requests").delete().eq("id", id);
-  if (error) throw new Error(error.message);
-  revalidatePath("/dashboard");
-  revalidatePath("/requests");
-  revalidatePath("/teams");
+  await setRequestsHidden([text(formData, "id")], true);
+  revalidateRequestViews();
   redirect(returnTo);
+}
+
+/** Master data: hide or unhide one or more requests without losing them. */
+export async function setRequestsHiddenFromMaster(formData: FormData) {
+  await requireRole("PM");
+  await setRequestsHidden(selectedIds(formData), text(formData, "hidden") === "true");
+  revalidateRequestViews();
+}
+
+/** Master data only: permanently removes the rows. This is the one real delete. */
+export async function permanentlyDeleteRequests(formData: FormData) {
+  await requireRole("PM");
+  const ids = selectedIds(formData);
+  const supabase = await createSupabaseServerClient();
+  for (let start = 0; start < ids.length; start += 100) {
+    const { error } = await supabase.from("requests").delete().in("id", ids.slice(start, start + 100));
+    if (error) throw new Error(error.message);
+  }
+  revalidateRequestViews();
 }
 
 export async function replaceMarkdownMonth(_state: { error?: string } | null, formData: FormData) {

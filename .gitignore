@@ -40,3 +40,8 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 .claude/
+# local data backups
+backups/
+
+duplicate-task-review-2026.csv
+duplicate-task-review-2026-no-interior-exterior.csv

@@ -51,7 +51,7 @@ export default function TeamDetailView({ team, requests, categories, branches, p
   }
 
   function confirmBulkDelete(event: React.FormEvent<HTMLFormElement>) {
-    if (!window.confirm(`Delete ${selectedCount} request${selectedCount === 1 ? "" : "s"} (${selectedOutputs} outputs)? This cannot be undone.`)) event.preventDefault();
+    if (!window.confirm(`Remove ${selectedCount} request${selectedCount === 1 ? "" : "s"} (${selectedOutputs} outputs) from this view? They stay in Master data and can be restored there.`)) event.preventDefault();
   }
 
   // ponytail: CSV (BOM + sep hint) opens in Excel without a dependency; swap to real .xlsx if formatting is needed.

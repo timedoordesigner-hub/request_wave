@@ -36,6 +36,7 @@ function mapRequest(row: Record<string, unknown>, branchIds: string[] = [], picI
     description: row.description ? String(row.description) : undefined,
     figmaUrl: row.figma_url ? String(row.figma_url) : undefined,
     driveUrl: row.drive_url ? String(row.drive_url) : undefined,
+    hidden: Boolean(row.hidden_at),
   };
 }
 
@@ -125,15 +126,16 @@ export async function getUsers(): Promise<User[]> {
   return (data ?? []) as User[];
 }
 
-export async function getRequests(): Promise<Request[]> {
+/** Hidden requests are left out unless `includeHidden` is set (only Master data does that). */
+export async function getRequests({ includeHidden = false }: { includeHidden?: boolean } = {}): Promise<Request[]> {
   const supabase = createSupabaseAdminClient();
   const rows: Record<string, unknown>[] = [];
   const pageSize = 1000;
 
   for (let from = 0; ; from += pageSize) {
-    const { data, error } = await supabase
-      .from("requests")
-      .select("*")
+    let query = supabase.from("requests").select("*");
+    if (!includeHidden) query = query.is("hidden_at", null);
+    const { data, error } = await query
       .order("request_date", { ascending: true })
       .order("id", { ascending: true })
       .range(from, from + pageSize - 1);

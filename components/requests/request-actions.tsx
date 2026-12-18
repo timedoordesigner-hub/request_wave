@@ -14,7 +14,7 @@ export default function RequestActions({
   returnTo: string;
 }) {
   function confirmDelete(event: React.FormEvent<HTMLFormElement>) {
-    if (!window.confirm(`Delete “${title}”? This cannot be undone.`)) event.preventDefault();
+    if (!window.confirm(`Remove “${title}” from this view? It stays in Master data and can be restored there.`)) event.preventDefault();
   }
 
   return (

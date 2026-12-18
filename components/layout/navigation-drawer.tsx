@@ -72,7 +72,8 @@ export default function NavigationDrawer({
         <p className="mt-10 px-3 text-[11px] font-medium uppercase tracking-[0.12em] text-sidebar-foreground/55">Workspace</p>
         <nav className="mt-3 space-y-1" aria-label="Workspace navigation">
           {items.map(({ href, label, icon: Icon }, index) => {
-            const active = pathname === href || pathname.startsWith(`${href}/`);
+            // Master data (/manage/tasks) lives under Settings, so it must not light up "Manage data".
+            const active = (pathname === href || pathname.startsWith(`${href}/`)) && !pathname.startsWith("/manage/tasks");
             const iconTone = ["bg-[#2563eb]/12 text-[#1d4ed8] dark:text-[#93c5fd]", "bg-[#16a34a]/12 text-[#15803d] dark:text-[#86efac]", "bg-[#f59e0b]/15 text-[#b45309] dark:text-[#fcd34d]", "bg-[#16a34a]/12 text-[#15803d] dark:text-[#86efac]", "bg-slate-500/12 text-slate-600 dark:text-slate-300"][index] ?? "bg-slate-500/12 text-slate-600";
             return (
               <Link
